@@ -44,8 +44,12 @@ WORDS = {
 def judge_results(chosen):
     """What the AI judge said about these, on the main model. Verdicts for an older page don't count."""
     saved = exam.read_results(exam.results_path("time", model.MAIN))
-    pages = {one["id"]: judge.page_id(judge.fill_in("time", one)) for one in chosen}
-    return {name: saved[name, 1] for name, page in pages.items() if saved.get((name, 1), {}).get("page") == page}
+    found = {}
+    for one in chosen:
+        page = judge.page_id(judge.fill_in("time", one))
+        if (one["id"], 1, page) in saved:
+            found[one["id"]] = exam.read_again(saved[one["id"], 1, page], one)
+    return found
 
 
 def comparison(chosen, key, saved, judged):

@@ -36,9 +36,9 @@ def flags(results):
     """Everything the judges object to in one answer. A judge without a verdict is a flag too."""
     found = []
     for name, one in results.items():
-        found += [check for check in one["checks"] if check["problem"] != judges.NONE]
-        if one["verdict"] == judges.NO_VERDICT and not one["checks"]:
-            found.append({"words": "", "problem": "no verdict", "data": f"The {name} judge gave no readable reply."})
+        found += [check for n, check in enumerate(one["checks"], start=1) if n in one["objections"]]
+        if one["verdict"] == judges.NO_VERDICT:
+            found.append({"words": "", "problem": "no verdict", "data": f"The {name} judge gave no usable reply."})
     return found
 
 
@@ -46,7 +46,8 @@ def review(ask, path, model_name=model.MAIN):
     """Have all three judges read a run, and save the answers that need a person, most objections first."""
     run = Path(path).stem
     answers = [make_exam.as_case(one, run, "GridPulse") for one in make_exam.read_attempts(path).values()]
-    by_judge = {name: exam.run(ask, name, answers, model_name)[0] for name in judges.NAMES}
+    folder = exam.RESULTS / "booth"
+    by_judge = {name: exam.run(ask, name, answers, model_name, folder=folder)[0] for name in judges.NAMES}
     flagged = []
     for answer in answers:
         found = flags({name: results[answer["id"]] for name, results in by_judge.items()})

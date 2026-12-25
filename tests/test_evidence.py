@@ -10,7 +10,7 @@ ASKED = datetime(2026, 12, 25, 9, 55, tzinfo=UTC)
 def one(data, answer="", tool="get_lmp", **asked_for):
     output = data if isinstance(data, str) else json.dumps(data)
     look_up = {"tool": tool, "input": asked_for, "output": output}
-    return {"asked_at": "2026-12-25 09:55 UTC", "looked_up": [look_up], "answer": answer}
+    return {"asked_at": "2026-12-25 09:55 UTC", "question": "", "looked_up": [look_up], "answer": answer}
 
 
 def test_reads_every_way_the_tools_write_a_time():
@@ -24,6 +24,16 @@ def test_reads_every_way_the_tools_write_a_time():
 def test_a_time_without_a_year_gets_the_nearest_one():
     asked = datetime(2027, 1, 1, 3, 0, tzinfo=UTC)
     assert evidence.read_time("9:00 PM EST on Dec 31", asked) == datetime(2027, 1, 1, 2, 0, tzinfo=UTC)
+    asked = datetime(2028, 3, 1, 3, 0, tzinfo=UTC)
+    assert evidence.read_time("9:00 PM EST on Feb 29", asked) == datetime(2028, 3, 1, 2, 0, tzinfo=UTC)
+
+
+def test_the_local_time_is_the_one_where_the_reading_is_from():
+    midnight = {"time_utc": "2026-12-25T00:00:00Z", "mw": 5}
+    assert "Dec 24, 4:00 PM Pacific" in evidence.sheet(one({"iso": "caiso", "rows": [midnight]}))  # the group says it
+    assert "Dec 24, 6:00 PM Central" in evidence.sheet(one([midnight | {"iso": "soco"}]))
+    late = one([{"iso": "caiso", "day": "2026-12-31", "price": 5}]) | {"asked_at": "2027-01-01 03:00 UTC"}
+    assert "2026-12-31 (the day of the question)" in evidence.sheet(late)  # still December 31 in California
 
 
 def test_ages_in_words():
@@ -68,6 +78,7 @@ def test_the_fuels_of_one_hour_stand_side_by_side():
     ]
     sheet = evidence.sheet(one(rows, "Solar is at -62 MW.", "get_fuel_mix", iso="caiso"))
     assert "time in UTC | local time | age when asked | Coal | Solar (renewable)" in sheet
+    assert "iso: caiso, numbers are in: mwh" in sheet
     assert "Dec 24, 07:00 UTC | Dec 23, 11:00 PM Pacific | 26.9 hours old | 3 | -62" in sheet
 
 
@@ -77,12 +88,20 @@ def test_two_values_for_one_place_are_not_put_side_by_side():
     assert "type | mw" in sheet and "a | 1" in sheet and "a | 2" in sheet
 
 
+def test_rows_with_different_columns_are_not_put_side_by_side():
+    rows = [{"type": "Demand", "mw": 5}, {"type": "Forecast", "mw": 6, "iso": "nyiso", "price": 33}]
+    sheet = evidence.sheet(one(rows))
+    assert "Demand | 5" in sheet and "Forecast | 6 | nyiso | 33" in sheet
+
+
 def test_which_numbers_an_answer_quotes():
     text = (
         "1. At 5:00 AM on December 25, 2026, demand was 58,804 MW (58.8 GW), 64.6% of the record. "
         "It is 2.1 hours old. Prices were $16 to $23.32 over the last 12 hours, for 3 regions."
     )
     assert [quoted.text for quoted in evidence.numbers_in(text)] == ["58,804 MW", "58.8 GW", "64.6%", "$16", "$23.32"]
+    names = "GEN-2021-070 at the Spearville - Holcomb 345kV line, 30-60% done"
+    assert [quoted.text for quoted in evidence.numbers_in(names)] == ["60%"]
 
 
 def test_finds_a_number_as_it_is_rounded_or_in_another_unit():
@@ -94,16 +113,71 @@ def test_finds_a_number_as_it_is_rounded_or_in_another_unit():
     assert is_there("62 MW", -62) and is_there("410,290 MW", 410.29) and is_there("0 MW", 0)
     assert not is_there("$16", 16181) and not is_there("0 MW", 0.3) and not is_there("44.9 GW", 449.07)
     assert not is_there("50,000 MW", 54497)  # too round to say where it comes from
+    assert is_there("87.3 gigawatts", 87301) and is_there("22,602 MWh", 22602) and is_there("50%", "over 50 percent")
+    assert is_there("1.9%", "off by 1.9% on average") and not is_there("12 mph", 12000)
+
+
+def where_from(sheet):
+    top = [line for line in sheet.split("EVERYTHING")[0].splitlines() if line.startswith("- ")]
+    return [line for line in top if not line.startswith(("- also on other rows", "- not in the data"))]
+
+
+def test_of_two_rows_with_the_same_number_it_shows_the_one_that_fits_the_sentence():
+    """Los Angeles has 46.1°F, and so does an hour of tomorrow's forecast. The sheet used to show the forecast."""
+    data = {
+        "forecast": [{"datetime": "2026-12-26T17:00", "temp_f": 46.1, "gw": 447.14}],
+        "hub_weather": [
+            {"iso": "caiso", "city": "Los Angeles", "temp_f": 46.1},
+            {"iso": "bpa", "city": "x", "temp_f": 1},
+        ],
+    }
+    shown = where_from(evidence.sheet(one(data, "Tomorrow looks calm.\n- CAISO (Los Angeles): 46.1°F")))
+    assert len(shown) == 1 and "city: Los Angeles" in shown[0]
+
+
+def test_of_rows_that_fit_equally_it_shows_those_with_a_time():
+    data = {"newest": {"time_utc": "2026-12-25T09:00:00Z", "demand_mw": 58804}, "average": {"demand_mw": 58804}}
+    shown = where_from(evidence.sheet(one(data, "Demand is 58,804 MW.")))
+    assert len(shown) == 1 and "55 min old" in shown[0]
+
+
+def test_it_says_when_a_number_is_on_more_rows_than_it_shows():
+    rows = [{"zone": zone, "demand_mw": 500, "iso": "nyiso"} for zone in "abcd"]
+    sheet = evidence.sheet(one(rows, "Demand is 500 MW."))
+    assert len(where_from(sheet)) == 3 and "also on other rows, which fit the words less well: 500 MW (1)" in sheet
+
+
+def test_a_number_only_comes_from_a_column_in_the_same_unit():
+    """64.6 percent of the record was taken for 64,600 MW, and a wind speed of 13.5 for 13.5 GW."""
+    data = {
+        "newest": {"time_utc": "2026-12-25T08:00:00Z", "demand_mw": 58804, "percent_of_record": 64.6, "wind_mph": 13.5},
+        "daily": [{"day": "Tue Dec 15", "highest_mw": 64600}],
+    }
+    shown = where_from(evidence.sheet(one(data, "The highest was 64,600 MW. Demand is 13.5 GW.")))
+    assert len(shown) == 1 and "highest_mw: 64600" in shown[0]
+
+
+def test_a_number_keeps_its_sign():
+    texts = [
+        quoted.text for quoted in evidence.numbers_in("Solar is at -62 MW, prices at -$5.20, and 3-5% more. 1975 MW")
+    ]
+    assert texts == ["-62 MW", "-$5.20", "5%", "1975 MW"]
+
+
+def test_a_number_from_the_question_is_not_called_wrong():
+    answer = one({"demand_mw": 58804}, "That is far below 85 GW.") | {"question": "Wasn't the record 85 GW?"}
+    assert "85 GW (it's in the question)" in evidence.sheet(answer)
 
 
 def test_a_table_saved_by_column_becomes_rows():
     by_column = {"iso": {"0": "spp", "1": "pjm"}, "wind": {"0": 5, "1": 6}}
     sheet = evidence.sheet(one(by_column, "", "get_renewable_summary"))
     assert "spp | 5" in sheet and "pjm | 6" in sheet
+    assert " | 6" in evidence.sheet(one({"iso": {"0": "spp"}, "wind": {"0": 5, "1": 6}}))  # a gap in the first column
 
 
 def test_no_look_up_an_empty_one_and_text_that_is_not_data():
-    nothing = {"asked_at": "2026-12-25 09:55 UTC", "looked_up": [], "answer": "Hello"}
+    nothing = {"asked_at": "2026-12-25 09:55 UTC", "question": "", "looked_up": [], "answer": "Hello"}
     assert evidence.sheet(nothing) == "The assistant looked nothing up."
     assert "(nothing)" in evidence.sheet(one([]))
     assert "service is down" in evidence.sheet(one("service is down"))

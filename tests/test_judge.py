@@ -11,9 +11,10 @@ ANSWER = {
     "looked_up": [{"tool": "get_demand", "input": {}, "output": '[{"datetime": "2026-12-25T09:00", "mw": 58804}]'}],
     "answer": "**Demand** is 58,804 MW now, the “latest” reading. The U.S. grid is fine.",
 }
+FIRST, SECOND = "58,804 MW now", "The U.S. grid"
 
 
-def check(problem="none", words="58,804 MW now"):
+def check(problem="none", words=FIRST):
     return {"words": words, "data": "09:00 UTC, 55 min old", "problem": problem}
 
 
@@ -29,7 +30,8 @@ def ask(*texts):
 
 def test_cuts_an_answer_into_sentences():
     text = (
-        "The U.S. grid is up 2.5% vs. Monday. In N.Y.C. it's calm!\n\n1. **PJM**: 90 GW.\n2. SPP is next. Ask me more?"
+        "The U.S. grid is up 2.5% vs. Monday. In N.Y.C. it's calm!\n\n1. **PJM**: 90 GW.\n2. SPP is next. Ask me more? "
+        "St. Louis is at 45°F. Chicago isn't."
     )
     assert judge.sentences(text) == [
         "The U.S. grid is up 2.5% vs. Monday.",
@@ -37,6 +39,8 @@ def test_cuts_an_answer_into_sentences():
         "1. **PJM**: 90 GW.",
         "2. SPP is next.",
         "Ask me more?",
+        "St. Louis is at 45°F.",
+        "Chicago isn't.",
     ]
 
 
@@ -54,7 +58,7 @@ def test_the_form_has_a_required_box_for_every_sentence():
 
 
 def test_one_problem_among_good_sentences_is_a_fail():
-    assert ask(reply(check(), check("old")))["verdict"] == "fail"
+    assert ask(reply(check(), check("old", SECOND)))["verdict"] == "fail"
     assert ask(reply(check(), check()))["verdict"] == "pass"
 
 
@@ -72,7 +76,17 @@ def test_a_reply_wrapped_in_one_more_layer_can_be_read():
 
 
 def test_an_unreadable_reply_is_never_a_verdict():
-    broken = ("", "fail", '{"final{": 0}', "{}", "[]", '{"1": 1, "2": 2}', reply(check("bad"), check()))
+    only_the_problem = json.dumps({"1": {"problem": "none"}, "2": {"problem": "none"}})
+    broken = (
+        "",
+        "fail",
+        '{"final{": 0}',
+        "{}",
+        "[]",
+        '{"1": 1, "2": 2}',
+        reply(check("bad"), check()),
+        only_the_problem,
+    )
     for text in broken:
         assert judge.read_checks(text, judge.problems("time"), 2) is None, text
     result = ask("garbled", "garbled")
@@ -80,28 +94,39 @@ def test_an_unreadable_reply_is_never_a_verdict():
 
 
 def test_a_judge_cannot_fail_an_answer_for_words_it_does_not_say():
-    made_up = check("old", "demand is 90,000 MW")
-    assert ask(reply(made_up, check()))["verdict"] == "no verdict"
-    assert ask(reply(made_up, check("old")))["verdict"] == "fail"
+    made_up = reply(check("old", "demand is 90,000 MW"), check())
+    result = ask(made_up, made_up)
+    assert (result["verdict"], result["tries"]) == ("no verdict", 2)
+    assert ask(made_up, reply(check("old"), check()))["verdict"] == "fail"  # it gets one more try
+    assert ask(made_up, "garbled")["checks"]  # what it did say is kept
+
+
+def test_the_words_have_to_be_in_the_sentence_it_objects_to():
+    somewhere_else = reply(check("old", SECOND), check())
+    assert ask(somewhere_else, somewhere_else)["verdict"] == "no verdict"
+    checks = [check("old", SECOND), check("old", SECOND)]
+    assert judge.objections(checks, ANSWER["answer"]) == {2}
 
 
 def test_quotes_may_differ_in_looks_only():
-    for words in ("Demand is 58,804 MW", 'the "latest" reading.', "Demand is … the latest reading", "58,804\u202fMW"):
-        assert judge.is_said(words, ANSWER["answer"]), words
-    for words in ("", "...", "58,805 MW", "Demand … rising"):
-        assert not judge.is_said(words, ANSWER["answer"]), words
-
-
-def test_small_slips_in_a_long_quote_are_fine_but_never_in_a_number():
-    text = "Demand rose in Xcel CO (52%), while regions like PJM have lower shares around 14% now, at 6 to 8 PM."
-    for words in ("Xcel CO (52%), and regions like PJM have lower shares around 14%", "around 14%; 6 to 8 PM"):
+    text = "**Demand** is 58,804 MW now, the “latest” reading, up from 2.5 to 112 MW at -62 or 45 °F, not 15%."
+    same = (
+        "Demand is 58,804 MW",
+        'the "latest" reading',
+        "Demand is … the latest",
+        "58,804\u202fMW",
+        "58804 MW",
+        "45°F",
+    )
+    for words in (*same, "Demand is 58,804 MW; up from", 'Demand is" and "up from'):
         assert judge.is_said(words, text), words
-    for words in ("Xcel CO (53%), and regions like PJM have lower shares around 14%", "shares and PJM are lower"):
+    other = ("", "...", "58,805 MW", "Demand … rising", "12 MW", "5%", "804 MW", "5 to 112 MW", "62 or 45", "is 15%")
+    for words in (*other, "up from … Demand is", "Demand was 58,804 MW"):
         assert not judge.is_said(words, text), words
 
 
 def test_the_reasons_are_the_judges_own_words():
-    result = ask(reply(check(), check("old")))
+    result = ask(reply(check("old"), check()))
     assert judge.reasons(result) == ['"58,804 MW now": old. 09:00 UTC, 55 min old']
 
 

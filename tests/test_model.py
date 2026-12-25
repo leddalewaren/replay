@@ -77,8 +77,9 @@ def test_foundry_is_asked_to_keep_no_copy(monkeypatch):
 def test_the_sign_in_only_goes_to_microsoft(monkeypatch):
     monkeypatch.setenv("AZURE_TENANT_ID", "tenant")
     monkeypatch.setenv("FOUNDRY_PROJECT_ENDPOINT", "https://ai.azure.com.example.com/api/projects/x")
+    ask = model.connect("gpt-oss-120b")  # nothing is opened yet, so that saved results can be read by anyone
     with pytest.raises(model.SetupProblem):
-        model.connect("gpt-oss-120b")
+        ask("page", {})
 
 
 def test_the_pace_stays_under_the_limit():

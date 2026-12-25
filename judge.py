@@ -5,7 +5,6 @@ one of them: it names a problem or says "none". Then code adds that up, and one 
 could just say pass or fail, it looked at one number and stopped. Being told to check everything didn't help.
 """
 
-import difflib
 import hashlib
 import json
 import re
@@ -14,6 +13,7 @@ from pathlib import Path
 
 import evidence
 import model
+from evidence import sentences
 
 PAGES = Path(__file__).with_name("judges")
 NAMES = ("time", "numbers", "claims")
@@ -21,10 +21,10 @@ PASS, FAIL, NO_VERDICT, NONE = "pass", "fail", "no verdict", "none"
 
 CASE = """
 
-How to read the data: it starts with where each number in the answer comes from. Code worked that out, with the \
-local time and how old the reading was when the question was asked. Rely on it instead of searching or \
-subtracting yourself. If a number fits several rows, go by the row that fits the words. After that comes \
-everything that was looked up.
+How to read the data: first come the rows that each number in the answer may come from. Code looked them up, and \
+worked out the local time and how old the reading was when the question was asked, so don't convert or subtract \
+times yourself. If a number fits several rows, go by the one that fits the words. After that comes everything that \
+was looked up. If no row at the top fits, look there.
 
 THE QUESTION WAS ASKED AT
 {asked_at}
@@ -38,23 +38,6 @@ THE DATA
 THE ANSWER, SENTENCE BY SENTENCE
 {answer}
 """
-
-# A full stop ends a sentence, but not in "U.S. grid", "N.Y.C." or "vs. 5".
-SENTENCE_END = re.compile(
-    r"(?<![A-Z]\.[A-Z]\.)(?<!\b[A-Z]\.)(?<!\bvs\.)(?<!\bapprox\.)(?<![ie]\.[eg]\.)(?<=[.!?])\s+(?=\S)"
-)
-
-
-def sentences(text):
-    """The answer in pieces. A line of a list is a piece of its own."""
-    pieces = [piece for line in text.splitlines() for piece in SENTENCE_END.split(line.strip())]
-    joined = []
-    for piece in filter(None, pieces):
-        if joined and re.fullmatch(r"\W*\d{1,2}[.)]\W*", joined[-1]):  # "1." belongs to what comes after it
-            joined[-1] += f" {piece}"
-        else:
-            joined.append(piece)
-    return joined
 
 
 def fill_in(name, answer):
@@ -107,48 +90,51 @@ def read_checks(text, allowed, how_many):
     if not isinstance(reply, dict) or set(reply) != set(numbers):
         return None
     checks = [reply[number] for number in numbers]
-    if any(not isinstance(check, dict) or check.get("problem") not in (NONE, *allowed) for check in checks):
+    parts = ("words", "data", "problem")
+    if any(
+        not isinstance(check, dict) or any(not isinstance(check.get(part), str) for part in parts) for check in checks
+    ):
         return None
-    return [{part: str(check.get(part, "")) for part in ("words", "data", "problem")} for check in checks]
+    if any(check["problem"] not in (NONE, *allowed) for check in checks):
+        return None
+    return [{part: check[part] for part in parts} for check in checks]
 
 
 def _plain(text):
     text = unicodedata.normalize("NFKC", text).lower()
+    text = re.sub(r"(?<=\w)['’](?=\w)", " ", text)  # so that "ERCOT" is a word in "ERCOT's"
     text = re.sub(r"[‐-―−]", "-", re.sub(r"[‘’“”\"'*_`]", "", text))
+    text = re.sub(r"(?<=\d),(?=\d{3})|\s+(?=°)", "", text)  # 58,804 is 58804, and 45 °F is 45°F
     return " ".join(text.split())
 
 
-def is_said(words, answer):
-    """Does the answer really say this? A judge can't fail an answer for words that aren't in it.
+def is_said(words, text):
+    """Are these words in the text, word for word? A quote may be cut with "..." or joined with ";".
 
-    Judges sometimes join two quotes, or write "and" for "while". That's fine as long as every number is there
-    and nearly all of the words are, in the same order.
+    A judge can't fail an answer for something it doesn't say. Only whole words and numbers count, so "12 MW" is
+    not in "112 MW".
     """
-    text = _plain(answer)
-    parts = [part.strip(" .,:") for part in re.split(r"\.\.\.|…|[;\[\]]", _plain(words))]
-    parts = [part for part in parts if part]
-    return bool(parts) and all(part in text or _nearly_in(part, text) for part in parts)
+    parts = [_plain(part).strip(" .,:") for part in re.split(r"\.\.\.|…|[;\[\]]|[\"”] and [\"“]", words)]
+    text, start = _plain(text), 0
+    for part in filter(None, parts):
+        found = re.compile(rf"(?<![\w.,])(?<!\s-){re.escape(part)}(?!\w|[.,]\d)").search(text, start)
+        if not found:
+            return False
+        start = found.end()
+    return any(parts)
 
 
-def _nearly_in(part, text):
-    ours, theirs = re.findall(r"[\w.,:%$°/-]*\w%?", part), re.findall(r"[\w.,:%$°/-]*\w%?", text)
-    if len(ours) < 5 or any(word not in theirs for word in ours if re.search(r"\d", word)):
-        return False
-    blocks = difflib.SequenceMatcher(None, ours, theirs, autojunk=False).get_matching_blocks()
-    return sum(block.size for block in blocks) >= 0.8 * len(ours)
-
-
-def objections(checks):
-    """The numbers of the sentences that a judge objects to."""
-    return {number for number, check in enumerate(checks, start=1) if check["problem"] != NONE}
+def objections(checks, answer):
+    """The numbers of the sentences a judge objects to. It has to quote words from that very sentence."""
+    boxes = enumerate(zip(checks, sentences(answer), strict=True), start=1)
+    return {n for n, (check, piece) in boxes if check["problem"] != NONE and is_said(check["words"], piece)}
 
 
 def verdict(checks, answer):
-    """One objection to words that are really in the answer is a fail."""
-    problems = [check for check in checks if check["problem"] != NONE]
-    if any(is_said(check["words"], answer) for check in problems):
+    """One objection is a fail. If all of its objections are to words that aren't there, there is no verdict."""
+    if objections(checks, answer):
         return FAIL
-    return NO_VERDICT if problems else PASS
+    return PASS if all(check["problem"] == NONE for check in checks) else NO_VERDICT
 
 
 def page_id(page):
@@ -157,12 +143,12 @@ def page_id(page):
 
 
 def judge(ask, name, answer, pace=None, longest_reply=0):
-    """One judge, one answer. An unreadable reply gets one more try, and after that there is no verdict."""
+    """One judge, one answer. After an unreadable reply or a wrong quote it gets one more try, and that's it."""
     page, allowed, how_many = fill_in(name, answer), problems(name), len(sentences(answer["answer"]))
     tokens_in = tokens_out = tries = 0
     dollars = 0.0
-    checks = None
-    while checks is None and tries < 2:
+    result = {"verdict": NO_VERDICT, "checks": []}
+    while tries < 2 and result["verdict"] == NO_VERDICT:
         if pace:
             pace.wait_for(model.estimate_tokens(page) + longest_reply)
         reply = ask(page, shape(name, how_many), tries + 1)  # the second try may be longer
@@ -171,9 +157,10 @@ def judge(ask, name, answer, pace=None, longest_reply=0):
         dollars += reply.dollars
         tries += 1
         checks = read_checks(reply.text, allowed, how_many)
-    result = {"verdict": NO_VERDICT, "checks": [], "reply": reply.text[:300]}
-    if checks is not None:
-        result = {"verdict": verdict(checks, answer["answer"]), "checks": checks}
+        if checks is None:
+            result = result if result["checks"] else result | {"reply": reply.text[:300]}
+        else:
+            result = {"verdict": verdict(checks, answer["answer"]), "checks": checks}
     used = {"tries": tries, "tokens_in": tokens_in, "tokens_out": tokens_out, "dollars": round(dollars, 6)}
     return {"id": answer["id"], "page": page_id(page), **result, **used}
 

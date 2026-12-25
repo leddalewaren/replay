@@ -63,13 +63,14 @@ def batch(tmp_path, monkeypatch):
     lines = [base | {"id": name, "answer": f"Answer {name}"} for name in ("n01", "n02", "n03")]
     run.write_text("\n".join(map(json.dumps, lines)))
 
-    def fake_run(ask, name, answers, model_name):
+    def fake_run(ask, name, answers, model_name, folder):
         def result(answer):
             problem = (
                 "old" if (name, answer["id"][:3]) in (("time", "n02"), ("claims", "n03"), ("time", "n03")) else "none"
             )
             checks = [{"words": answer["answer"], "data": "5 days old", "problem": problem}]
-            return {"verdict": "pass" if problem == "none" else "fail", "checks": checks}
+            objections = set() if problem == "none" else {1}
+            return {"verdict": "fail" if objections else "pass", "checks": checks, "objections": objections}
 
         return [{answer["id"]: result(answer) for answer in answers}]
 
@@ -93,8 +94,8 @@ def test_the_booth_shows_the_objections_and_counts_the_rulings(batch):
 
 
 def test_a_judge_without_a_readable_reply_is_a_flag_too():
-    unreadable = {"verdict": "no verdict", "checks": []}
-    assert booth.flags({"time": unreadable, "claims": {"verdict": "pass", "checks": []}})[0]["problem"] == "no verdict"
+    unreadable = {"verdict": "no verdict", "checks": [], "objections": set()}
+    assert [flag["problem"] for flag in booth.flags({"time": unreadable})] == ["no verdict"]
 
 
 # ── The page itself ──────────────────────────────────────────────────────────

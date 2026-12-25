@@ -52,20 +52,25 @@ def test_a_catch_has_to_point_at_the_right_sentence():
         assert f"1 of 1   wrong answers caught (21% to 100%), {expected} at the right sentence" in said[0]
 
 
-def test_the_mistakes_in_the_key_can_be_found_in_their_answers():
-    lost = {}
-    for part in ("practice", "final"):
-        answers, key = exam.load(part)
-        lost[part] = sum(not exam.sentences_with(key[a["id"]]["said"], a) for a in answers if key[a["id"]]["said"])
-    # One quote in the sealed key fits no sentence. We only know that there is one, and it counts against us.
-    assert lost == {"practice": 0, "final": 1}
+def test_the_mistakes_in_the_practice_key_can_be_found_in_their_answers():
+    answers, key = exam.load("practice")
+    assert all(exam.sentences_with(key[one["id"]]["said"], one) for one in answers if key[one["id"]]["said"])
 
 
 def test_the_likely_range_is_the_usual_one():
-    low, high = exam.likely_range(26, 33)
+    low, high = exam.likely_range(26 / 33, 33)
     assert (low, high) == (pytest.approx(0.622, abs=0.002), pytest.approx(0.893, abs=0.002))
     assert exam.likely_range(0, 47)[0] == pytest.approx(0, abs=1e-9)
     assert exam.likely_range(0, 0) == (0.0, 1.0)
+
+
+def test_a_question_asked_three_times_counts_once_for_the_range():
+    answers = [{"id": f"q01-{run}", "answer": "Demand is 5 GW."} for run in "abc"]
+    key = {one["id"]: {"verdict": "wrong", "topics": {"time"}, "said": "5 GW"} for one in answers}
+    verdicts = {one["id"]: {"verdict": "fail", "objections": {1}} for one in answers}
+    said = []
+    exam.report("time", answers, key, verdicts, "time", said.append)
+    assert "3 of 3   wrong answers caught (21% to 100%)" in said[0]  # like 1 of 1, not like 3 of 3
 
 
 def test_the_exam_is_the_same_every_time():
@@ -83,33 +88,83 @@ def test_every_wrong_practice_answer_has_a_judge():
     assert [sum(name in one for one in topics) for name in ("time", "numbers", "claims")] == [33, 13, 17]
 
 
-def test_practice_and_final_share_no_question():
-    texts = [{one["question"] for one in exam.load(part)[0]} for part in ("practice", "final")]
-    assert not texts[0] & texts[1]
+# ── The seal. These tests use an invented exam, and never the real one ───────
 
 
-def test_the_seal_opens_once_and_only_for_a_saved_version(tmp_path, monkeypatch):
-    monkeypatch.setattr(exam, "EXAM", tmp_path)
-    monkeypatch.setattr(exam, "_git", lambda *words: "?? judge.py" if words[0] == "status" else "abc1234")
-    with pytest.raises(model.SetupProblem, match="save everything"):
-        exam.open_seal()
-    assert not (tmp_path / "opened.csv").exists()
-
+@pytest.fixture
+def sealed(tmp_path, monkeypatch):
+    """A tiny final exam: two wrong answers and one good one, and judges that only object to the word "now"."""
+    folder = tmp_path / "exam"
+    folder.mkdir()
+    texts = {"n01-a": "It is 5 GW now. Fine.", "n02-a": "It was 6 GW. Fine.", "n03-a": "It is 7 GW now. Fine."}
+    base = {"question": "How much?", "asked_at": "2026-12-25 09:55 UTC", "agent": "", "looked_up": []}
+    lines = [json.dumps(base | {"id": name, "answer": text}) for name, text in texts.items()]
+    (folder / "final.answers.jsonl").write_text("\n".join(lines))
+    key = "id,verdict,about,said,data_says\nn01-a,wrong,time,5 GW now,\nn02-a,wrong,other,6 GW,\nn03-a,right,,,\n"
+    (folder / "final.key.csv").write_text(key)
+    monkeypatch.setattr(exam, "EXAM", folder)
+    monkeypatch.setattr(exam, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(exam, "_git", lambda *words: "" if words[0] == "status" else "abc1234")
-    exam.open_seal()
-    written = (tmp_path / "opened.csv").read_text()
-    assert "abc1234" in written
-    exam.open_seal()  # the same judges may look at their result again
-    assert (tmp_path / "opened.csv").read_text() == written
+    asked = []
 
+    def ask(page, shape, room):
+        asked.append(page)
+        problem = shape["properties"]["1"]["properties"]["problem"]["enum"][1]
+        old = {"data": "", "problem": problem, "words": "now"} if " now." in page.split("[1]")[1] else None
+        fine = {"data": "", "problem": "none", "words": ""}
+        return model.Reply(json.dumps({"1": old or fine, "2": fine}), 1, 1, 0.001)
+
+    monkeypatch.setattr(model, "connect", lambda name: ask)
+    (folder / "practice.answers.jsonl").write_text(json.dumps(base | {"id": "q01-a", "answer": "It is 5 GW. Fine."}))
+    (folder / "practice.key.csv").write_text("id,verdict,about,said,data_says\nq01-a,right,,,\n")
+    return asked
+
+
+def test_the_final_exam_is_sealed(sealed):
+    with pytest.raises(model.SetupProblem, match="sealed"):
+        exam.load("final")
+
+
+def test_the_final_exam_is_taken_once_and_then_only_replayed(sealed):
+    said = []
+    exam.final(said.append)
+    tried = 2  # both models had to answer one practice question first
+    assert len(sealed) == tried + 3 * (3 + 1 + 3)  # three judges, one with all the rules, three on the other model
+    scores = [line for line in said if "caught" in line]
+    assert (
+        scores[2].startswith("all         1 of 2   wrong answers caught") and "1 of 1   good ones failed" in scores[2]
+    )
+    assert "A person would read 2 of the 3, with 1 of the 2 wrong ones in them." in said
+    record = json.loads((exam.EXAM / "opened.json").read_text())
+    assert record["commit"] == "abc1234" and len(record["replies"]) == 7 and record["finished"]
+
+    again = []
+    exam.final(again.append)
+    assert again == [line for line in said if not line.startswith("Asking")]
+    assert len(sealed) == tried + 21  # nobody was asked again
+
+
+def test_a_second_try_is_refused(sealed, monkeypatch):
+    exam.final(lambda _: None)
+    replies = next((exam.RESULTS / "final").glob("time*haiku*"))
+    before = replies.read_text()
+    replies.write_text(before.replace('"none"', '"old"', 1))
+    with pytest.raises(model.SetupProblem, match="not the ones"):
+        exam.final(lambda _: None)
+    replies.write_text(before)
     monkeypatch.setattr(exam, "version", lambda: "changed")
     with pytest.raises(model.SetupProblem, match="another version"):
-        exam.open_seal()
+        exam.final(lambda _: None)
 
 
-def test_final_mistakes_are_sorted_into_time_and_other():
-    topics = [row["topics"] for row in exam.load("final")[1].values()]
-    assert set().union(*topics) == {"time", "other"}
+def test_the_seal_stays_shut_until_everything_is_saved(sealed, monkeypatch):
+    monkeypatch.setattr(exam, "_git", lambda *words: "?? judge.py")
+    with pytest.raises(model.SetupProblem, match="save everything"):
+        exam.final(lambda _: None)
+    assert not (exam.EXAM / "opened.json").exists() and len(sealed) == 2  # only the try on a practice answer
+
+
+# ── Asking ───────────────────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -121,7 +176,9 @@ def asked(tmp_path, monkeypatch):
     def fake_judge(ask, name, answer, pace, longest_reply):
         asked.append(answer["id"])
         page = exam.judges.page_id(exam.judges.fill_in(name, answer))
-        return {"id": answer["id"], "page": page, "verdict": "outdated", "checks": [], "dollars": 0.001}
+        fine = {"words": "", "data": "", "problem": "none"}
+        checks = [fine] * len(exam.judges.sentences(answer["answer"]))
+        return {"id": answer["id"], "page": page, "verdict": "outdated", "checks": checks, "dollars": 0.001}
 
     monkeypatch.setattr(exam.judges, "judge", fake_judge)
     return asked
@@ -137,6 +194,17 @@ def test_nobody_is_asked_twice_unless_the_page_changed(asked):
     changed = [answers[0] | {"answer": "Something else."}, *answers[1:]]
     exam.run(None, "time", changed, "gpt-oss-120b", say=lambda _: None)
     assert asked[10:] == names[:1]
+
+
+def test_the_command_prints_one_line_for_each_judge_and_one_for_all(asked, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["exam.py"])
+    exam.main()
+    lines = [line.split()[0] for line in capsys.readouterr().out.splitlines() if "caught" in line]
+    assert lines == ["time", "numbers", "claims", "together"]
+    assert len(asked) == 3 * 99 + 4  # four of the ten that a person judges are not among the 99
+    monkeypatch.setattr("sys.argv", ["exam.py", exam.ONE_FOR_ALL])
+    exam.main()
+    assert "0 of 52  wrong answers caught" in capsys.readouterr().out
 
 
 def test_stops_at_the_spending_limit(asked, tmp_path):

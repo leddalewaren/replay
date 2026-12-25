@@ -57,7 +57,8 @@ class SetupProblem(Exception):
 def connect(name):
     """A function that sends a page to this model: ask(page, shape, room) gives a Reply.
 
-    `shape` is the form the reply has to have. `room` = 2 allows a reply twice as long.
+    `shape` is the form the reply has to have. `room` = 2 allows a reply twice as long. Nothing is opened before
+    the first question, so saved results can be read without an account.
     """
     return _claude(MODELS[name]) if MODELS[name].where == "claude" else _foundry(MODELS[name])
 
@@ -66,8 +67,6 @@ def connect(name):
 
 
 def _claude(model):
-    if not CLAUDE.exists():
-        raise SetupProblem(f"Claude Code is not at {CLAUDE}.")
     # Nothing from this Mac's settings goes along: no tools, no notes, no keys.
     env = {"HOME": str(Path.home()), "USER": os.environ.get("USER", ""), "PATH": f"{CLAUDE.parent}:/usr/bin:/bin"}
     fixed = [
@@ -77,6 +76,8 @@ def _claude(model):
     ]
 
     def ask(page, shape, room=1):
+        if not CLAUDE.exists():
+            raise SetupProblem(f"Claude Code is not at {CLAUDE}.")
         command = [*fixed, "--json-schema", json.dumps(shape)]
         problem = ""
         for pause in (0, 10, 40):
@@ -111,10 +112,13 @@ def _claude(model):
 
 
 def _foundry(model):
-    client = _sign_in()
+    clients, signing_in = [], threading.Lock()
 
     def ask(page, shape, room=1):
-        response = client.responses.create(
+        with signing_in:
+            if not clients:
+                clients.append(_sign_in())
+        response = clients[0].responses.create(
             model=model.name,
             input=page,
             max_output_tokens=model.longest_reply * room,
