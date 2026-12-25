@@ -11,7 +11,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
   main { max-width: 1240px; margin: 0 auto; padding: 24px; }
-  .two { display: grid; grid-template-columns: minmax(340px, 5fr) 7fr; gap: 32px; align-items: start; }
+  .two { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(0, 7fr); gap: 32px; align-items: start; }
   @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
   h1 { font-size: 21px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 20px 0 4px; color: var(--soft); font-weight: 600; }
   p { margin: 0 0 8px; } .soft { color: var(--soft); font-size: 14px; }
@@ -104,7 +104,7 @@ function show(state) {
   const two = make("div", undefined, "two"), left = make("div"), right = make("div"), numbers = numbersIn(state.answer), flags = state.flags || [];
   left.append(make("p", `${state.number} of ${state.of}`, "soft"), make("h1", state.heading), make("h2", "The question"),
     make("p", state.question), make("p", "Asked " + clock(state.asked_at), "soft"), make("h2", "The answer"), showAnswer(state.answer, flags));
-  if (flags.length) { const box = make("div", undefined, "flags"); left.append(make("h2", "What the judges object to"), box);
+  if (flags.length) { const box = make("div", undefined, "flags"); left.append(make("h2", "What the judge objects to"), box);
     for (const f of flags) { const p = make("p"); p.append(make("strong", `${f.problem[0].toUpperCase()}${f.problem.slice(1)}: `), `"${f.words}" ${f.data}`); box.append(p); } }
   if (state.rules.length) { const box = make("div", undefined, "rules"); left.append(box);
     for (const [name, text] of state.rules) { const p = make("p"); p.append(make("strong", name), " " + text); box.append(p); } }

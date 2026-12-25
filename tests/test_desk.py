@@ -75,7 +75,7 @@ def batch(tmp_path, monkeypatch):
         return [{answer["id"]: result(answer) for answer in answers}]
 
     monkeypatch.setattr(exam, "run", fake_run)
-    return booth.review(None, run)
+    return booth.review(None, run, exam.judges.NAMES)
 
 
 def test_the_booth_gets_the_flagged_answers_worst_first(batch):
