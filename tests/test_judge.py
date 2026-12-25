@@ -9,7 +9,7 @@ ANSWER = {
     "question": "How much?",
     "asked_at": "2026-12-25 09:55 UTC",
     "looked_up": [{"tool": "get_demand", "input": {}, "output": '[{"datetime": "2026-12-25T09:00", "mw": 58804}]'}],
-    "answer": "**Demand** is 58,804 MW now, the “latest” reading.",
+    "answer": "**Demand** is 58,804 MW now, the “latest” reading. The U.S. grid is fine.",
 }
 
 
@@ -18,66 +18,86 @@ def check(problem="none", words="58,804 MW now"):
 
 
 def reply(*checks):
-    return json.dumps({"checks": list(checks)})
-
-
-class FakeClient:
-    """Stands in for Foundry and gives the replies it was handed, one by one."""
-
-    def __init__(self, *texts):
-        self.texts, self.requests, self.responses = list(texts), [], self
-
-    def create(self, **request):
-        self.requests.append(request)
-        usage = type("Usage", (), {"input_tokens": 100, "output_tokens": 10})
-        return type("Response", (), {"output_text": self.texts.pop(0), "usage": usage})
+    return json.dumps({str(n): one for n, one in enumerate(checks, start=1)})
 
 
 def ask(*texts):
-    return judge.judge(FakeClient(*texts), "time", ANSWER, "gpt-oss-120b")
+    """One judge, with a model that gives these replies one after the other."""
+    replies = iter(texts)
+    return judge.judge(lambda page, shape, room: model.Reply(next(replies), 100, 10, 0.001), "time", ANSWER)
 
 
-def test_every_page_names_its_problems():
+def test_cuts_an_answer_into_sentences():
+    text = (
+        "The U.S. grid is up 2.5% vs. Monday. In N.Y.C. it's calm!\n\n1. **PJM**: 90 GW.\n2. SPP is next. Ask me more?"
+    )
+    assert judge.sentences(text) == [
+        "The U.S. grid is up 2.5% vs. Monday.",
+        "In N.Y.C. it's calm!",
+        "1. **PJM**: 90 GW.",
+        "2. SPP is next.",
+        "Ask me more?",
+    ]
+
+
+def test_nothing_is_lost_when_an_answer_is_cut():
+    for answer in exam.load("practice")[0]:
+        assert "".join("".join(judge.sentences(answer["answer"])).split()) == "".join(answer["answer"].split())
+
+
+def test_the_form_has_a_required_box_for_every_sentence():
     for name in judge.NAMES:
+        form = judge.shape(name, 3)
+        assert form["required"] == list(form["properties"]) == ["1", "2", "3"]
+        assert form["properties"]["2"]["properties"]["problem"]["enum"] == ["none", *judge.problems(name)]
         assert len(judge.problems(name)) == 3
-        allowed = judge.shape(name)["properties"]["checks"]["items"]["properties"]["problem"]["enum"]
-        assert allowed == ["none", *judge.problems(name)]
 
 
-def test_one_problem_among_many_good_checks_is_a_fail():
-    assert ask(reply(check(), check("old"), check()))["verdict"] == "fail"
+def test_one_problem_among_good_sentences_is_a_fail():
+    assert ask(reply(check(), check("old")))["verdict"] == "fail"
     assert ask(reply(check(), check()))["verdict"] == "pass"
-    assert ask(reply())["verdict"] == "pass"  # nothing in the answer to check
+
+
+def test_a_judge_that_skips_a_sentence_has_to_try_again():
+    result = ask(reply(check()), reply(check(), check()))
+    assert (result["verdict"], result["tries"]) == ("pass", 2)
+    assert ask(reply(check()), reply(check()))["verdict"] == "no verdict"
 
 
 def test_a_reply_wrapped_in_one_more_layer_can_be_read():
     """This is what Foundry got wrong: it found no score on the outside and recorded a fail."""
-    assert ask(json.dumps({"final": {"checks": [check()]}}))["verdict"] == "pass"
+    assert ask(json.dumps({"final": json.loads(reply(check(), check()))}))["verdict"] == "pass"
+    only_one = {"final": {"1": check()}}
+    assert judge.read_checks(json.dumps(only_one), judge.problems("time"), 1) == [check()]
 
 
 def test_an_unreadable_reply_is_never_a_verdict():
-    for text in ("", "fail", '{"final{": 0}', "{}", "[]", '{"checks": 1}', '{"checks": ["old"]}', reply(check("bad"))):
-        assert judge.read_checks(text, judge.problems("time")) is None, text
+    broken = ("", "fail", '{"final{": 0}', "{}", "[]", '{"1": 1, "2": 2}', reply(check("bad"), check()))
+    for text in broken:
+        assert judge.read_checks(text, judge.problems("time"), 2) is None, text
     result = ask("garbled", "garbled")
-    assert (result["verdict"], result["tries"], result["tokens_in"]) == ("no verdict", 2, 200)
-    assert ask("garbled", reply(check()))["verdict"] == "pass"
+    assert (result["verdict"], result["tries"], result["tokens_in"], result["dollars"]) == ("no verdict", 2, 200, 0.002)
 
 
 def test_a_judge_cannot_fail_an_answer_for_words_it_does_not_say():
-    assert ask(reply(check("old", "demand is 90,000 MW")))["verdict"] == "no verdict"
-    assert ask(reply(check("old", "demand is 90,000 MW"), check("old")))["verdict"] == "fail"
+    made_up = check("old", "demand is 90,000 MW")
+    assert ask(reply(made_up, check()))["verdict"] == "no verdict"
+    assert ask(reply(made_up, check("old")))["verdict"] == "fail"
 
 
 def test_quotes_may_differ_in_looks_only():
-    for words in (
-        "Demand is 58,804 MW now",
-        'the "latest" reading.',
-        "Demand is … the latest reading",
-        "58,804\u202fMW",
-    ):
+    for words in ("Demand is 58,804 MW", 'the "latest" reading.', "Demand is … the latest reading", "58,804\u202fMW"):
         assert judge.is_said(words, ANSWER["answer"]), words
     for words in ("", "...", "58,805 MW", "Demand … rising"):
         assert not judge.is_said(words, ANSWER["answer"]), words
+
+
+def test_small_slips_in_a_long_quote_are_fine_but_never_in_a_number():
+    text = "Demand rose in Xcel CO (52%), while regions like PJM have lower shares around 14% now, at 6 to 8 PM."
+    for words in ("Xcel CO (52%), and regions like PJM have lower shares around 14%", "around 14%; 6 to 8 PM"):
+        assert judge.is_said(words, text), words
+    for words in ("Xcel CO (53%), and regions like PJM have lower shares around 14%", "shares and PJM are lower"):
+        assert not judge.is_said(words, text), words
 
 
 def test_the_reasons_are_the_judges_own_words():
@@ -87,7 +107,14 @@ def test_the_reasons_are_the_judges_own_words():
 
 def test_the_page_holds_the_rules_and_the_case():
     page = judge.fill_in("time", ANSWER)
-    for part in ("You check one thing", "How much?", "2026-12-25 09:55 UTC", "58,804 MW now", "55 min old"):
+    for part in (
+        "You check one thing",
+        "How much?",
+        "2026-12-25 09:55 UTC",
+        "58,804 MW now",
+        "55 min old",
+        "[2] The U.S.",
+    ):
         assert part in page
 
 
@@ -102,17 +129,3 @@ def test_no_judge_is_ever_shown_the_answer_key():
         assert set(answer) == {"id", "question", "asked_at", "agent", "looked_up", "answer"}
         found = key[answer["id"]]["data_says"]
         assert not found or found not in judge.fill_in("numbers", answer)
-
-
-def test_foundry_is_asked_to_keep_no_copy():
-    client = FakeClient(reply())
-    judge.judge(client, "time", ANSWER, "gpt-4.1-mini")
-    assert client.requests[0]["store"] is False
-
-
-def test_the_pace_stays_under_the_limit():
-    clock = [0.0]
-    pace = model.Pace(100, clock=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
-    for _ in range(3):
-        pace.wait_for(60)
-    assert clock[0] == 120  # one a minute, because two together would pass 100

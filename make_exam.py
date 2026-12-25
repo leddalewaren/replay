@@ -42,10 +42,25 @@ def questions_kyle_will_discuss():
     return {question["id"] for question in new if question["question"].lower() in ten}
 
 
-def read_attempts(run):
+def as_case(attempt, run, agent):
+    """One of GridPulse's saved answers in the form that the judges read."""
+    return {
+        # The id says which question and which run, and nothing about right or wrong.
+        "id": f"{attempt['id']}-{run[-6:]}",
+        "question": attempt["question"]["question"],
+        "asked_at": attempt["now_utc"],
+        "agent": agent,
+        "looked_up": [
+            {"tool": call["name"], "input": call["input"], "output": call["output"]} for call in attempt["tool_calls"]
+        ],
+        "answer": attempt["answer"],
+    }
+
+
+def read_attempts(path):
     """The last finished answer to each question in one saved run."""
     attempts = {}
-    for line in (SOURCE / "runs" / f"{run}.jsonl").read_text(encoding="utf-8").splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         attempt = json.loads(line)
         if attempt["answer"]:
             attempts[attempt["id"]] = attempt
@@ -56,7 +71,7 @@ def build():
     with open(SOURCE / "runs" / "checked_answers.csv", encoding="utf-8", newline="") as file:
         checked = [row for row in csv.DictReader(file) if row["verdict"] != "debatable"]
     left_out = questions_kyle_will_discuss()
-    runs = {run: read_attempts(run) for run in {row["run"] for row in checked}}
+    runs = {run: read_attempts(SOURCE / "runs" / f"{run}.jsonl") for run in {row["run"] for row in checked}}
 
     parts = {"practice": ([], []), "final": ([], [])}
     for row in checked:
@@ -65,21 +80,8 @@ def build():
         part = "practice" if row["id"].startswith("q") else "final"
         answers, key = parts[part]
         attempt = runs[row["run"]][row["id"]]
-        # The id says which question and which run, and nothing about right or wrong.
-        name = f"{row['id']}-{row['run'][-6:]}"
-        answers.append(
-            {
-                "id": name,
-                "question": attempt["question"]["question"],
-                "asked_at": attempt["now_utc"],
-                "agent": f"GridPulse {row['gridpulse']}",
-                "looked_up": [
-                    {"tool": call["name"], "input": call["input"], "output": call["output"]}
-                    for call in attempt["tool_calls"]
-                ],
-                "answer": attempt["answer"],
-            }
-        )
+        answers.append(as_case(attempt, row["run"], f"GridPulse {row['gridpulse']}"))
+        name = answers[-1]["id"]
         key.append(
             {
                 "id": name,

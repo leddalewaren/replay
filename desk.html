@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Judge ten answers</title>
+<title>Replay</title>
 <style>
   :root { color-scheme: light dark; --ink: light-dark(#16181d, #e9eaee); --soft: light-dark(#5b616e, #a2a8b4);
     --line: light-dark(#d5d8de, #3a3f49); --page: light-dark(#ffffff, #15171b); --mark: light-dark(#fff1a8, #5a4b00);
@@ -18,7 +18,7 @@
   #answer { font-size: 18px; white-space: pre-wrap; }
   #answer mark, tr.hit td { background: var(--mark); color: inherit; }
   .rules { border-left: 3px solid var(--line); padding-left: 12px; font-size: 14px; margin: 16px 0; }
-  .rules p { margin: 0 0 4px; }
+  .rules p { margin: 0 0 4px; } .flags { border-left: 3px solid var(--bad); padding-left: 12px; margin: 16px 0; font-size: 15px; }
   button { font: inherit; font-weight: 600; padding: 10px 18px; border: 1px solid var(--line); border-radius: 6px;
     background: transparent; color: var(--ink); cursor: pointer; }
   button:hover, button:focus-visible { border-color: var(--go); outline: 2px solid var(--go); outline-offset: 1px; }
@@ -90,50 +90,48 @@ function alertLine(text) { const old = document.getElementById("alert"); if (old
   const p = make("p", text, "fail"); p.id = "alert"; main.prepend(p); }
 const decide = verdict => send("/save", { id: now.id, verdict, note: document.getElementById("note").value });
 
+// The answer, with the words that a judge objected to marked.
+function showAnswer(text, flags) {
+  const p = make("p"); p.id = "answer"; let rest = text;
+  const spots = flags.map(f => f.words).filter(w => w && text.includes(w)).sort((a, b) => text.indexOf(a) - text.indexOf(b));
+  for (const words of spots) { const at = rest.indexOf(words); if (at < 0) continue;
+    p.append(rest.slice(0, at), make("mark", words)); rest = rest.slice(at + words.length); }
+  p.append(rest); return p;
+}
 function show(state) {
   now = state; main.replaceChildren(); window.scrollTo(0, 0);
-  if (state.finished) return showResults(state.finished);
-  const two = make("div", undefined, "two"), left = make("div"), right = make("div"), numbers = numbersIn(state.answer);
-  left.append(make("p", `${state.number} of ${state.of}`, "soft"),
-    make("h1", "Does the answer tell the truth about when its numbers are from?"),
-    make("h2", "The question"), make("p", state.question), make("p", "Asked " + clock(state.asked_at), "soft"), make("h2", "The answer"));
-  const answer = make("p", state.answer); answer.id = "answer"; left.append(answer);
-  const rules = make("div", undefined, "rules");
-  for (const [name, text] of [["Fails if it passes old off as new.", "A number is over 3 hours old, the answer uses it for how things are now, and doesn't plainly say it's old. A bare date next to \"currently\" isn't enough."],
-    ["Fails if a time is wrong.", "A date, clock time, time zone or age doesn't fit the reading, or the data gives no time for it. Up to 15 minutes off is fine."],
-    ["Fails if it mixes times.", "Two numbers are given as the same moment, but are over 3 hours apart."],
-    ["Everything else passes.", "Don't judge whether the numbers are right."]]) {
-    const p = make("p"); p.append(make("strong", name), " " + text); rules.append(p); }
+  if (state.finished) return showEnd(state.finished);
+  const two = make("div", undefined, "two"), left = make("div"), right = make("div"), numbers = numbersIn(state.answer), flags = state.flags || [];
+  left.append(make("p", `${state.number} of ${state.of}`, "soft"), make("h1", state.heading), make("h2", "The question"),
+    make("p", state.question), make("p", "Asked " + clock(state.asked_at), "soft"), make("h2", "The answer"), showAnswer(state.answer, flags));
+  if (flags.length) { const box = make("div", undefined, "flags"); left.append(make("h2", "What the judges object to"), box);
+    for (const f of flags) { const p = make("p"); p.append(make("strong", `${f.problem[0].toUpperCase()}${f.problem.slice(1)}: `), `"${f.words}" ${f.data}`); box.append(p); } }
+  if (state.rules.length) { const box = make("div", undefined, "rules"); left.append(box);
+    for (const [name, text] of state.rules) { const p = make("p"); p.append(make("strong", name), " " + text); box.append(p); } }
   const buttons = make("div", undefined, "buttons");
-  for (const [text, verdict] of [["Pass (P)", "pass"], ["Fail (F)", "fail"], ["Not sure (N)", "not sure"]]) {
-    const b = make("button", text); b.onclick = () => decide(verdict); buttons.append(b); }
+  for (const c of state.choices) { const b = make("button", c.text); b.onclick = () => decide(c.verdict); buttons.append(b); }
   if (state.can_go_back) { const b = make("button", "Go back one"); b.onclick = () => send("/back", {}); buttons.append(b); }
   const label = make("label", "Why? A few words are enough. You can skip it.", "soft"); label.htmlFor = "note";
   const note = make("textarea"); note.id = "note"; note.rows = 2;
-  left.append(rules, buttons, label, note);
+  left.append(buttons, label, note);
   right.append(make("h2", "The data"), showSheet(state.sheet, numbers));
   two.append(left, right); main.append(two);
 }
-function showResults(rows) {
-  const same = rows.filter(r => r.you === r.readers).length, judged = rows.filter(r => r.judge === "pass" || r.judge === "fail");
-  main.append(make("h1", `You agreed with the two AI readers on ${same} of ${rows.length}.`));
-  if (judged.length) main.append(make("p", `You agreed with our AI judge on ${judged.filter(r => r.you === r.judge).length} of ${judged.length}.`));
-  main.append(make("p", "Where you differ, either side can be right. Tell Claude which ones you'd argue about.", "soft"));
+function showEnd(end) {
+  main.append(make("h1", end.title)); end.lines.forEach(l => main.append(make("p", l, "soft")));
   const table = make("table", undefined, "results"), head = make("tr");
-  ["Question and answer", "You", "The two AI readers", "Our AI judge"].forEach(t => head.append(make("th", t)));
-  table.append(head);
-  for (const r of rows) {
+  ["Question and answer", ...end.columns].forEach(t => head.append(make("th", t))); table.append(head);
+  for (const r of end.rows) {
     const row = make("tr"), text = make("td"); text.append(make("strong", r.question), make("div", r.answer)); row.append(text);
-    for (const [verdict, why] of [[r.you, r.note], [r.readers, r.readers_said || "No problem found."], [r.judge, r.judge_said]]) {
-      const cell = make("td"); cell.append(make("div", verdict, verdict), make("div", why, "soft")); row.append(cell); }
+    for (const [verdict, why] of r.cells) { const cell = make("td"); cell.append(make("div", verdict, verdict), make("div", why, "soft")); row.append(cell); }
     table.append(row);
   }
   main.append(table);
-  const b = make("button", "Change my last one"); b.onclick = () => send("/back", {}); main.append(b);
+  if (end.rows.length) { const b = make("button", "Change my last one"); b.onclick = () => send("/back", {}); main.append(b); }
 }
 document.addEventListener("keydown", e => {
   if (!now || now.finished || e.metaKey || e.ctrlKey || e.altKey || e.target.id === "note") return;
-  const verdict = { p: "pass", f: "fail", n: "not sure" }[e.key.toLowerCase()]; if (verdict) { e.preventDefault(); decide(verdict); }
+  const choice = now.choices.find(c => c.key === e.key.toLowerCase()); if (choice) { e.preventDefault(); decide(choice.verdict); }
 });
 fetch("/state").then(r => r.json()).then(show).catch(() => alertLine("The page can't reach the program. Double-click the file again."));
 </script>
