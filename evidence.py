@@ -141,7 +141,8 @@ MEASURES = {
     "$": r"\$|price|lmp|spread",
     "°F": r"°F|temp_f|temperature|feels_like",
     "mph": r"mph",
-    "power": r"^(GW|MW|gigawatt|megawatt)|(^|_)[gm]w$|(?<!per_)mwh$",
+    "GW": r"^(GW|gigawatt)|(^|_)gwh?$",
+    "MW": r"^(MW|megawatt)|(^|_)mw$|(?<!per_)mwh$",
 }
 
 
@@ -267,7 +268,7 @@ def _table(rows, name, look_up, asked_at, region):
         when = with_age(row, asked_at, region).get("age when asked", "")
         for path, inner in _lists_in(row):
             about = ", ".join(filter(None, (place, when)))
-            yield from _lines(inner, f"{path} ({about})" if about else path, look_up, asked_at, region)
+            yield from _lines(inner, f"{path} ({about})" if about else path, look_up, asked_at, _region(row, region))
 
 
 def _lines(value, name, look_up, asked_at, region):
@@ -291,7 +292,8 @@ def _lines(value, name, look_up, asked_at, region):
             if isinstance(inner, (dict, list)):
                 yield from _lines(inner, key, look_up, asked_at, _region(value, region))
             else:
-                yield Line(look_up, "", (key,), (_day(inner, asked_at) if key in DAY_KEYS else inner,))
+                zone, _ = CLOCKS.get(str(_region(value, region)).lower(), EASTERN)
+                yield Line(look_up, "", (key,), (_day(inner, asked_at, zone) if key in DAY_KEYS else inner,))
 
 
 def lines(answer):
@@ -340,11 +342,15 @@ class Quoted:
         return any(self._same(number) for number in self._as_written(line))
 
     def _as_written(self, line):
-        times = {"G": (1, 0.001), "M": (1, 1000)}[self.unit[0].upper()] if self.measure == "power" else (1,)
-        fitting = [
-            number for measure, number in line.numbers if not (measure and self.measure) or measure == self.measure
-        ]
-        return [number * factor for number in fitting for factor in times]
+        """The line's numbers in the unit of this one. A column that doesn't name its unit may be in MW or in GW."""
+        other_unit = {"GW": 0.001, "MW": 1000}
+        found = []
+        for measure, number in line.numbers:
+            if not measure or not self.measure or measure == self.measure:
+                found.append(number)
+            if self.measure in other_unit and measure in ("", *other_unit) and measure != self.measure:
+                found.append(number * other_unit[self.measure])
+        return found
 
     def closest(self, every):
         """The nearest number in the data if it's within 2%, because "$48.00" may be a rounded 47.99."""

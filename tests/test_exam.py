@@ -115,6 +115,7 @@ def sealed(tmp_path, monkeypatch):
         return model.Reply(json.dumps({"1": old or fine, "2": fine}), 1, 1, 0.001)
 
     monkeypatch.setattr(model, "connect", lambda name: ask)
+    (folder / "practice.topics.csv").write_text("id,topics\n")
     (folder / "practice.answers.jsonl").write_text(json.dumps(base | {"id": "q01-a", "answer": "It is 5 GW. Fine."}))
     (folder / "practice.key.csv").write_text("id,verdict,about,said,data_says\nq01-a,right,,,\n")
     return asked
@@ -135,7 +136,7 @@ def test_the_final_exam_is_taken_once_and_then_only_replayed(sealed):
         scores[2].startswith("all         1 of 2   wrong answers caught") and "1 of 1   good ones failed" in scores[2]
     )
     assert "A person would read 2 of the 3, with 1 of the 2 wrong ones in them." in said
-    record = json.loads((exam.EXAM / "opened.json").read_text())
+    record = json.loads(exam.book().read_text())
     assert record["commit"] == "abc1234" and len(record["replies"]) == 7 and record["finished"]
 
     again = []
@@ -146,22 +147,67 @@ def test_the_final_exam_is_taken_once_and_then_only_replayed(sealed):
 
 def test_a_second_try_is_refused(sealed, monkeypatch):
     exam.final(lambda _: None)
+    asked = len(sealed)
     replies = next((exam.RESULTS / "final").glob("time*haiku*"))
     before = replies.read_text()
     replies.write_text(before.replace('"none"', '"old"', 1))
-    with pytest.raises(model.SetupProblem, match="not the ones"):
+    with pytest.raises(model.SetupProblem, match="written down"):
         exam.final(lambda _: None)
+    replies.unlink()
+    with pytest.raises(model.SetupProblem, match="written down"):
+        exam.final(lambda _: None)
+    assert len(sealed) == asked and not replies.exists()  # it didn't ask for new ones either
     replies.write_text(before)
+    exam.final(lambda _: None)
     monkeypatch.setattr(exam, "version", lambda: "changed")
     with pytest.raises(model.SetupProblem, match="another version"):
         exam.final(lambda _: None)
 
 
-def test_the_seal_stays_shut_until_everything_is_saved(sealed, monkeypatch):
+def test_two_runs_at_the_same_time_are_refused(sealed):
+    with exam.nobody_else(), pytest.raises(model.SetupProblem, match="already running"):
+        exam.final(lambda _: None)
+    assert not exam.book().exists() and not sealed
+
+
+def test_an_interrupted_exam_carries_on_where_it_stopped(sealed, monkeypatch):
+    ask = model.connect("")
+
+    def dies_after_twelve(page, shape, room):
+        if len(sealed) >= 12:
+            raise KeyboardInterrupt
+        return ask(page, shape, room)
+
+    monkeypatch.setattr(model, "connect", lambda name: dies_after_twelve)
+    with pytest.raises(KeyboardInterrupt):
+        exam.final(lambda _: None)
+    assert "replies" not in json.loads(exam.book().read_text())
+    saved = {path.name: path.read_text() for path in (exam.RESULTS / "final").glob("*.jsonl")}
+    monkeypatch.setattr(model, "connect", lambda name: ask)
+    exam.final(lambda _: None)
+    assert all((exam.RESULTS / "final" / name).read_text().startswith(text) for name, text in saved.items())
+    assert "replies" in json.loads(exam.book().read_text())
+
+
+def test_nothing_may_change_while_the_exam_is_running(sealed, monkeypatch):
+    fingerprints = iter(["first", "first", "second"])
+    monkeypatch.setattr(exam, "version", lambda: next(fingerprints))
+    said = []
+    with pytest.raises(model.SetupProblem, match="while the final exam was running"):
+        exam.final(said.append)
+    assert not any("caught" in line for line in said)
+
+
+def test_the_seal_stays_shut_until_everything_is_saved_and_the_folder_is_empty(sealed, monkeypatch):
     monkeypatch.setattr(exam, "_git", lambda *words: "?? judge.py")
     with pytest.raises(model.SetupProblem, match="save everything"):
         exam.final(lambda _: None)
-    assert not (exam.EXAM / "opened.json").exists() and len(sealed) == 2  # only the try on a practice answer
+    monkeypatch.setattr(exam, "_git", lambda *words: "")
+    (exam.RESULTS / "final").mkdir(parents=True)
+    (exam.RESULTS / "final" / "old.jsonl").write_text("")
+    with pytest.raises(model.SetupProblem, match="empty"):
+        exam.final(lambda _: None)
+    assert not exam.book().exists() and not sealed
 
 
 # ── Asking ───────────────────────────────────────────────────────────────────

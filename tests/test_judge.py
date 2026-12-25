@@ -123,6 +123,8 @@ def test_quotes_may_differ_in_looks_only():
     other = ("", "...", "58,805 MW", "Demand … rising", "12 MW", "5%", "804 MW", "5 to 112 MW", "62 or 45", "is 15%")
     for words in (*other, "up from … Demand is", "Demand was 58,804 MW"):
         assert not judge.is_said(words, text), words
+    assert not judge.is_said("62 MW", "Solar (-62 MW)") and not judge.is_said("62 MW", "-62 MW of solar")
+    assert judge.is_said("5%", "about 3-5% more")
 
 
 def test_the_reasons_are_the_judges_own_words():

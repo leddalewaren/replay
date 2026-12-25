@@ -21,4 +21,7 @@ Problems with claims:
 
 The test is always the same: would a reader believe something false, or something that nobody checked? Loose words that mislead nobody are fine.
 
-Say "none" when a sentence has no numbers, comparisons or claims, or when they hold up. Say it when some sentence of the answer says how old the number is, when it's about the past, a window or a forecast and the readings belong there, and when the data gives no time and the answer doesn't state one. Say it for a number that repeats the question, for honest words such as "I don't have that data", for what the assistant can and can't look up, for anything the question already said, for calling a number high, low or moderate, for general knowledge about how things work, for a guess that is marked as a guess, and for offers to help.
+Say "none" only if a sentence passes all three checks. What clears one of them doesn't clear the others:
+- Time is fine when a sentence has no numbers from the data, when some sentence of the answer says how old the number is, when it's about the past, a window or a forecast and the readings belong there, and when the data gives no time and the answer doesn't state one.
+- Numbers are fine when there are none, when they and the comparisons hold up, when a number repeats the question, and when it's about what the assistant can look up.
+- Claims are fine when they are honest words such as "I don't have that data", what the assistant can and can't look up, anything the question already said, calling a number high, low or moderate, general knowledge about how things work, a guess that is marked as a guess, or an offer to help.

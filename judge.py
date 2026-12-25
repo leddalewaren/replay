@@ -117,7 +117,7 @@ def is_said(words, text):
     parts = [_plain(part).strip(" .,:") for part in re.split(r"\.\.\.|…|[;\[\]]|[\"”] and [\"“]", words)]
     text, start = _plain(text), 0
     for part in filter(None, parts):
-        found = re.compile(rf"(?<![\w.,])(?<!\s-){re.escape(part)}(?!\w|[.,]\d)").search(text, start)
+        found = re.compile(rf"(?<![\w.,])(?<!\W-)(?<!^-){re.escape(part)}(?!\w|[.,]\d)").search(text, start)
         if not found:
             return False
         start = found.end()
@@ -143,7 +143,7 @@ def page_id(page):
 
 
 def judge(ask, name, answer, pace=None, longest_reply=0):
-    """One judge, one answer. After an unreadable reply or a wrong quote it gets one more try, and that's it."""
+    """One judge, one answer. If its reply can't be read, or none of its quotes is right, it gets one more try."""
     page, allowed, how_many = fill_in(name, answer), problems(name), len(sentences(answer["answer"]))
     tokens_in = tokens_out = tries = 0
     dollars = 0.0

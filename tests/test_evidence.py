@@ -34,6 +34,10 @@ def test_the_local_time_is_the_one_where_the_reading_is_from():
     assert "Dec 24, 6:00 PM Central" in evidence.sheet(one([midnight | {"iso": "soco"}]))
     late = one([{"iso": "caiso", "day": "2026-12-31", "price": 5}]) | {"asked_at": "2027-01-01 03:00 UTC"}
     assert "2026-12-31 (the day of the question)" in evidence.sheet(late)  # still December 31 in California
+    late = one({"iso": "caiso", "as_of": "2026-12-31"}) | {"asked_at": "2027-01-01 06:00 UTC"}
+    assert "2026-12-31 (the day of the question)" in evidence.sheet(late)
+    inside = one([{"iso": "caiso", "zones": [midnight]}])
+    assert "Dec 24, 4:00 PM Pacific" in evidence.sheet(inside)
 
 
 def test_ages_in_words():
@@ -155,6 +159,8 @@ def test_a_number_only_comes_from_a_column_in_the_same_unit():
     }
     shown = where_from(evidence.sheet(one(data, "The highest was 64,600 MW. Demand is 13.5 GW.")))
     assert len(shown) == 1 and "highest_mw: 64600" in shown[0]
+    rows = [{"demand_mw": 50}, {"demand_mw": 50}, {"demand_mw": 50}, {"demand_mw": 50000}]
+    assert where_from(evidence.sheet(one(rows, "Demand is 50 GW."))) == ["- 50 GW: demand_mw: 50000"]
 
 
 def test_a_number_keeps_its_sign():

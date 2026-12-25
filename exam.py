@@ -10,7 +10,9 @@ Verdicts are saved in results/. Running the same exam again costs nothing and pr
 """
 
 import argparse
+import contextlib
 import csv
+import fcntl
 import hashlib
 import json
 import math
@@ -44,17 +46,17 @@ FINALISTS = (
 
 def load(part="practice"):
     """The answers and, apart from them, the key. Its topics say which judge should catch a wrong answer."""
-    if part == "final" and not (EXAM / "opened.json").exists():
+    if part == "final" and not book().exists():
         raise model.SetupProblem("the final exam is sealed. Only exam.py --final opens it.")
     lines = (EXAM / f"{part}.answers.jsonl").read_text(encoding="utf-8").splitlines()
     answers, key = [json.loads(line) for line in lines], _table(f"{part}.key.csv")
     if len(answers) != len(key) or {one["id"] for one in answers} != set(key):
         raise ValueError(f"the {part} answers and their key don't fit together")
     # The readers only noted "time" or "other". For practice, "other" was sorted into numbers and claims later.
-    sorted_later = _table(f"{part}.topics.csv") if (EXAM / f"{part}.topics.csv").exists() else None
+    sorted_later = _table("practice.topics.csv") if part == "practice" else {}
     for name, row in key.items():
         row["topics"] = set(row["about"].split(" and ")) - {""}
-        if sorted_later and "other" in row["topics"]:
+        if part == "practice" and "other" in row["topics"]:
             row["topics"] = (row["topics"] - {"other"}) | set(sorted_later[name]["topics"].split())
     return answers, key
 
@@ -89,9 +91,12 @@ def results_path(name, model_name, folder=None):
 
 def read_results(path):
     """{(answer, round, page): result}. If something was asked twice, the first reply counts."""
+    return _results_in(path.read_bytes()) if path.exists() else {}
+
+
+def _results_in(saved):
     results = {}
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    for one in map(json.loads, lines):
+    for one in map(json.loads, saved.decode("utf-8").splitlines()):
         results.setdefault((one["id"], one.get("round", 1), one["page"]), one)
     return results
 
@@ -221,65 +226,104 @@ def report(title, answers, key, verdicts, topic=None, say=print):
 # ── The sealed exam ──────────────────────────────────────────────────────────
 
 
+def book():
+    """Who took the final exam, when, and what the replies were."""
+    return EXAM / "opened.json"
+
+
 def version():
     """A fingerprint of everything that decides a score: the code, the judges' pages, the answers and the key."""
     here = Path(__file__).parent
     parts = [here / f"{name}.py" for name in ("evidence", "exam", "judge", "model")]
     parts += sorted(judges.PAGES.glob("*.md")) + [EXAM / "final.answers.jsonl", EXAM / "final.key.csv"]
-    return hashlib.sha256(b"".join(part.read_bytes() for part in parts)).hexdigest()[:16]
+    return _fingerprint(b"".join(part.read_bytes() for part in parts))
+
+
+def _fingerprint(content):
+    return hashlib.sha256(content).hexdigest()[:16]
 
 
 def _git(*words):
     return subprocess.run(["git", *words], cwd=EXAM.parent, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def open_seal():
-    """The final exam is only fair once. Write down who took it, and refuse a second try by changed judges."""
-    book = EXAM / "opened.json"
-    if not book.exists():
+@contextlib.contextmanager
+def nobody_else():
+    """Two runs at the same time would both ask, and the quicker one would count."""
+    with open(EXAM / "final.lock", "w") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise model.SetupProblem("the final exam is already running somewhere else.") from None
+        yield
+
+
+def open_seal(asks, folder):
+    """The final exam is only fair once. Write down who takes it, and refuse a second try by changed judges."""
+    if not book().exists():
         if _git("status", "--porcelain", "--", ".", ":!results"):
             raise model.SetupProblem("save everything in Git first, so that it's clear which version took the exam.")
-        record = {"opened": f"{datetime.now():%Y-%m-%d %H:%M}", "commit": _git("rev-parse", "HEAD")}
-        with open(book, "x", encoding="utf-8") as file:  # fails if another run was quicker
-            json.dump(record | {"version": version()}, file, indent=1)
-    record = json.loads(book.read_text(encoding="utf-8"))
+        if folder.exists() and any(folder.iterdir()):
+            raise model.SetupProblem(f"{folder} has to be empty before the final exam is opened.")
+        for name, ask in asks.items():  # does everybody answer? Better to find out before the seal is broken
+            if judges.judge(ask, "time", load()[0][0])["verdict"] == judges.NO_VERDICT:
+                raise model.SetupProblem(f"{name} gave no usable reply to a practice question.")
+        opened = {"opened": f"{datetime.now():%Y-%m-%d %H:%M}", "commit": _git("rev-parse", "HEAD")}
+        _write_down(opened | {"version": version()})
+    record = json.loads(book().read_text(encoding="utf-8"))
     if record["version"] != version():
         raise model.SetupProblem(
-            f"the final exam was taken on {record['opened']} by another version of the judges. They have been "
+            f"the final exam was opened on {record['opened']} by another version of the judges. They have been "
             "changed since, so a second try wouldn't be fair. Write new questions instead."
         )
     return record
 
 
-def close_book(record, folder):
-    """Before anyone sees a score, write down what the replies were. From then on they can't change either."""
-    replies = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()[:16] for path in sorted(folder.glob("*.jsonl"))}
-    if "replies" not in record:
-        record |= {"finished": f"{datetime.now():%Y-%m-%d %H:%M}", "replies": replies}
-        (EXAM / "opened.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
-    elif record["replies"] != replies:
-        raise model.SetupProblem("the saved replies to the final exam are not the ones that were written down.")
+def _write_down(record):
+    """All of it or nothing, even if the power goes out."""
+    new = book().with_suffix(".new")
+    new.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    new.replace(book())
+
+
+def replies(record, answers, folder):
+    """{(model, judge): verdicts} from the saved replies. Nobody is asked, and nothing may have changed."""
+    verdicts = {}
+    for name, fingerprint in record["replies"].items():
+        saved = (folder / name).read_bytes() if (folder / name).exists() else b""
+        if _fingerprint(saved) != fingerprint:
+            raise model.SetupProblem(f"{name} in {folder} is not the one that was written down when the exam ended.")
+        judge_name, _, model_name = name.removesuffix(".jsonl").split("-", 2)
+        done = _results_in(saved)
+        verdicts[model_name, judge_name] = {
+            one["id"]: read_again(done[one["id"], 1, judges.page_id(judges.fill_in(judge_name, one))], one)
+            for one in answers
+        }
+    return verdicts
 
 
 def final(say=print):
     """The sealed exam: 100 answers to 36 questions that nobody looked at while the judges were built."""
     asks = {name: model.connect(name) for name in (model.MAIN, model.SECOND)}
-    if not (EXAM / "opened.json").exists():
-        for name, ask in asks.items():  # does everybody answer? Better to find out before the seal is broken
-            if judges.judge(ask, "time", load()[0][0])["verdict"] == judges.NO_VERDICT:
-                raise model.SetupProblem(f"{name} gave no usable reply to a practice question.")
-    record = open_seal()
-    answers, key = load("final")
     folder = RESULTS / "final"
-    results = {}
-    for _, model_name, names in FINALISTS:
-        for name in names:
-            results[model_name, name] = run(asks[model_name], name, answers, model_name, folder=folder)[0]
-    close_book(record, folder)
+    with nobody_else():
+        record = open_seal(asks, folder)
+        answers, key = load("final")
+        if "replies" not in record:
+            for _, model_name, names in FINALISTS:
+                for name in names:
+                    run(asks[model_name], name, answers, model_name, say=say, folder=folder)
+            # Write down what the replies were before anyone sees a score. From here on they can only be replayed.
+            fingerprints = {path.name: _fingerprint(path.read_bytes()) for path in sorted(folder.glob("*.jsonl"))}
+            record |= {"finished": f"{datetime.now():%Y-%m-%d %H:%M}", "replies": fingerprints}
+            if record["version"] != version():
+                raise model.SetupProblem("something was changed while the final exam was running.")
+            _write_down(record)
+        verdicts = replies(record, answers, folder)
 
     wrong = sum(row["verdict"] == "wrong" for row in key.values())
     for title, model_name, names in FINALISTS:
-        given = {name: results[model_name, name] for name in names}
+        given = {name: verdicts[model_name, name] for name in names}
         say(f"\nFinal exam: {title}")
         if len(names) > 1:
             report("time", answers, key, given["time"], "time", say)
