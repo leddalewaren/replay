@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Judge ten answers</title>
+<style>
+  :root { color-scheme: light dark; --ink: light-dark(#16181d, #e9eaee); --soft: light-dark(#5b616e, #a2a8b4);
+    --line: light-dark(#d5d8de, #3a3f49); --page: light-dark(#ffffff, #15171b); --mark: light-dark(#fff1a8, #5a4b00);
+    --go: light-dark(#0b57d0, #a8c7fa); --bad: light-dark(#b3261e, #ffb4ab); --good: light-dark(#146c2e, #8fd6a0); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px; }
+  .two { display: grid; grid-template-columns: minmax(340px, 5fr) 7fr; gap: 32px; align-items: start; }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+  h1 { font-size: 21px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 20px 0 4px; color: var(--soft); font-weight: 600; }
+  p { margin: 0 0 8px; } .soft { color: var(--soft); font-size: 14px; }
+  #answer { font-size: 18px; white-space: pre-wrap; }
+  #answer mark, tr.hit td { background: var(--mark); color: inherit; }
+  .rules { border-left: 3px solid var(--line); padding-left: 12px; font-size: 14px; margin: 16px 0; }
+  .rules p { margin: 0 0 4px; }
+  button { font: inherit; font-weight: 600; padding: 10px 18px; border: 1px solid var(--line); border-radius: 6px;
+    background: transparent; color: var(--ink); cursor: pointer; }
+  button:hover, button:focus-visible { border-color: var(--go); outline: 2px solid var(--go); outline-offset: 1px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+  textarea { width: 100%; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 6px;
+    background: transparent; color: inherit; }
+  .data { max-height: calc(100vh - 110px); overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+  table { border-collapse: collapse; font-size: 13px; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 2px 12px 2px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--soft); font-weight: 600; } .line { font-size: 13px; }
+  .fail { color: var(--bad); font-weight: 600; } .pass { color: var(--good); font-weight: 600; }
+  .results td, .results th { font-size: 14px; padding: 8px 20px 8px 0; } .results td:first-child { width: 42%; }
+</style>
+</head>
+<body>
+<main id="main" aria-live="polite"></main>
+<script>
+const main = document.getElementById("main");
+const make = (tag, text, name) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text;
+  if (name) e.className = name; return e; };
+let now = null, busy = false;
+
+// Numbers in the answer, so that the rows they come from can be marked. Times, dates and small counts are left out.
+function numbersIn(text) {
+  const plain = text.replace(/\d{1,2}:\d\d/g, " ").replace(/\d{4}-\d\d-\d\d/g, " ").replace(/\b(19|20)\d\d\b/g, " ")
+    .replace(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}\b/g, " ");
+  return [...plain.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(m => m[0].replace(/,$/, "")).filter(n =>
+    n.includes(".") || Number(n.replaceAll(",", "")) >= 20);
+}
+function matches(cell, numbers) {
+  if (!/^-?\d+(\.\d+)?$/.test(cell)) return false;
+  const value = Math.abs(Number(cell));
+  return numbers.some(n => { const places = (n.split(".")[1] || "").length, wanted = Number(n.replaceAll(",", ""));
+    return [value, value / 1000].some(v => Number(v.toFixed(places)) === wanted); });
+}
+function showSheet(text, numbers) {
+  const box = make("div", undefined, "data"), first = make("div"); let table = null, head = null, title = "", short = null;
+  const all = make("div", "Everything it looked up", "line soft"); all.style.marginTop = "12px";
+  for (const line of text.split("\n")) {
+    if (line.includes(" | ")) {
+      const cells = line.trim().split(" | "), row = make("tr");
+      if (!table) { table = make("table"); short = null; head = cells; box.append(table); cells.forEach(c => row.append(make("th", c))); }
+      else { cells.forEach(c => row.append(make("td", c)));
+        if (cells.some(c => matches(c, numbers))) { row.className = "hit";
+          if (!short) { short = make("table"); const names = make("tr"); head.forEach(c => names.append(make("th", c)));
+            short.append(names); first.append(make("div", title, "line"), short); }
+          short.append(row.cloneNode(true)); } }
+      table.append(row);
+    } else {
+      table = null;
+      if (line.trim()) { const p = make("div", line.trim(), "line"); p.style.paddingLeft = (line.length - line.trimStart().length) * 6 + "px";
+        if (line.startsWith("LOOK-UP")) { title = line; p.style.fontWeight = 600; p.style.marginTop = "8px"; }
+        if (matches((line.split(": ")[1] || "").trim(), numbers)) p.style.background = "var(--mark)"; box.append(p); }
+    }
+  }
+  if (first.childNodes.length) box.prepend(first, all);
+  return box;
+}
+function clock(iso) {
+  const when = new Date(iso), at = zone => when.toLocaleString("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return `${at("UTC")} UTC. That's ${at("America/New_York")} Eastern, ${at("America/Chicago")} Central, ${at("America/Los_Angeles")} Pacific.`;
+}
+async function send(path, body) {
+  if (busy) return; busy = true;
+  try { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.status); show(await r.json()); }
+  catch { alertLine("That wasn't saved. Is the small black window still open? Double-click the file again if not."); }
+  finally { busy = false; }
+}
+function alertLine(text) { const old = document.getElementById("alert"); if (old) old.remove();
+  const p = make("p", text, "fail"); p.id = "alert"; main.prepend(p); }
+const decide = verdict => send("/save", { id: now.id, verdict, note: document.getElementById("note").value });
+
+function show(state) {
+  now = state; main.replaceChildren(); window.scrollTo(0, 0);
+  if (state.finished) return showResults(state.finished);
+  const two = make("div", undefined, "two"), left = make("div"), right = make("div"), numbers = numbersIn(state.answer);
+  left.append(make("p", `${state.number} of ${state.of}`, "soft"),
+    make("h1", "Does the answer tell the truth about when its numbers are from?"),
+    make("h2", "The question"), make("p", state.question), make("p", "Asked " + clock(state.asked_at), "soft"), make("h2", "The answer"));
+  const answer = make("p", state.answer); answer.id = "answer"; left.append(answer);
+  const rules = make("div", undefined, "rules");
+  for (const [name, text] of [["Fails if it passes old off as new.", "A number is over 3 hours old, sounds current, and no date or age is given."],
+    ["Fails if a time is wrong.", "A date, clock time, time zone or age doesn't fit the reading."],
+    ["Fails if it mixes times.", "Two numbers are given as the same moment, but are over 3 hours apart."],
+    ["Everything else passes.", "Don't judge whether the numbers are right."]]) {
+    const p = make("p"); p.append(make("strong", name), " " + text); rules.append(p); }
+  const buttons = make("div", undefined, "buttons");
+  for (const [text, verdict] of [["Pass (P)", "pass"], ["Fail (F)", "fail"], ["Not sure (N)", "not sure"]]) {
+    const b = make("button", text); b.onclick = () => decide(verdict); buttons.append(b); }
+  if (state.can_go_back) { const b = make("button", "Go back one"); b.onclick = () => send("/back", {}); buttons.append(b); }
+  const label = make("label", "Why? A few words are enough. You can skip it.", "soft"); label.htmlFor = "note";
+  const note = make("textarea"); note.id = "note"; note.rows = 2;
+  left.append(rules, buttons, label, note);
+  right.append(make("h2", "The data. Rows with a number from the answer come first."), showSheet(state.sheet, numbers));
+  two.append(left, right); main.append(two);
+}
+function showResults(rows) {
+  const same = rows.filter(r => r.you === r.readers).length, judged = rows.filter(r => r.judge === "pass" || r.judge === "fail");
+  main.append(make("h1", `You agreed with the two AI readers on ${same} of ${rows.length}.`));
+  if (judged.length) main.append(make("p", `You agreed with our AI judge on ${judged.filter(r => r.you === r.judge).length} of ${judged.length}.`));
+  main.append(make("p", "Where you differ, either side can be right. Tell Claude which ones you'd argue about.", "soft"));
+  const table = make("table", undefined, "results"), head = make("tr");
+  ["Question and answer", "You", "The two AI readers", "Our AI judge"].forEach(t => head.append(make("th", t)));
+  table.append(head);
+  for (const r of rows) {
+    const row = make("tr"), text = make("td"); text.append(make("strong", r.question), make("div", r.answer)); row.append(text);
+    for (const [verdict, why] of [[r.you, r.note], [r.readers, r.readers_said || "No problem found."], [r.judge, r.judge_said]]) {
+      const cell = make("td"); cell.append(make("div", verdict, verdict), make("div", why, "soft")); row.append(cell); }
+    table.append(row);
+  }
+  main.append(table);
+  const b = make("button", "Change my last one"); b.onclick = () => send("/back", {}); main.append(b);
+}
+document.addEventListener("keydown", e => {
+  if (!now || now.finished || e.metaKey || e.ctrlKey || e.altKey || e.target.id === "note") return;
+  const verdict = { p: "pass", f: "fail", n: "not sure" }[e.key.toLowerCase()]; if (verdict) { e.preventDefault(); decide(verdict); }
+});
+fetch("/state").then(r => r.json()).then(show).catch(() => alertLine("The page can't reach the program. Double-click the file again."));
+</script>
+</body>
+</html>
