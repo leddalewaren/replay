@@ -29,6 +29,8 @@
   table { border-collapse: collapse; font-size: 13px; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 2px 12px 2px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { color: var(--soft); font-weight: 600; } .line { font-size: 13px; }
+  .line.part { font-weight: 600; color: var(--soft); margin: 14px 0 4px; } .line.part:first-child { margin-top: 0; }
+  .line.origin { background: var(--mark); padding: 5px 8px; margin-bottom: 5px; border-radius: 3px; } .line.look-up { font-weight: 600; margin-top: 8px; }
   .fail { color: var(--bad); font-weight: 600; } .pass { color: var(--good); font-weight: 600; }
   .results td, .results th { font-size: 14px; padding: 8px 20px 8px 0; } .results td:first-child { width: 42%; }
 </style>
@@ -55,26 +57,22 @@ function matches(cell, numbers) {
     return [value, value / 1000].some(v => Number(v.toFixed(places)) === wanted); });
 }
 function showSheet(text, numbers) {
-  const box = make("div", undefined, "data"), first = make("div"); let table = null, head = null, title = "", short = null;
-  const all = make("div", "Everything it looked up", "line soft"); all.style.marginTop = "12px";
+  const box = make("div", undefined, "data"); let table = null;
   for (const line of text.split("\n")) {
-    if (line.includes(" | ")) {
-      const cells = line.trim().split(" | "), row = make("tr");
-      if (!table) { table = make("table"); short = null; head = cells; box.append(table); cells.forEach(c => row.append(make("th", c))); }
-      else { cells.forEach(c => row.append(make("td", c)));
-        if (cells.some(c => matches(c, numbers))) { row.className = "hit";
-          if (!short) { short = make("table"); const names = make("tr"); head.forEach(c => names.append(make("th", c)));
-            short.append(names); first.append(make("div", title, "line"), short); }
-          short.append(row.cloneNode(true)); } }
-      table.append(row);
-    } else {
-      table = null;
-      if (line.trim()) { const p = make("div", line.trim(), "line"); p.style.paddingLeft = (line.length - line.trimStart().length) * 6 + "px";
-        if (line.startsWith("LOOK-UP")) { title = line; p.style.fontWeight = 600; p.style.marginTop = "8px"; }
-        if (matches((line.split(": ")[1] || "").trim(), numbers)) p.style.background = "var(--mark)"; box.append(p); }
+    const words = line.trim();
+    if (words.includes(" | ")) {
+      const cells = line.replace(/^ {2}/, "").split(" | "), row = make("tr");
+      if (!table) { table = make("table"); box.append(table); cells.forEach(c => row.append(make("th", c))); }
+      else { cells.forEach(c => row.append(make("td", c))); if (cells.some(c => matches(c, numbers))) row.className = "hit"; }
+      table.append(row); continue;
     }
+    table = null;
+    if (!words) continue;
+    const p = make("div", words.replace(/^- /, ""), "line");
+    if (/^[A-Z' ]+$/.test(words)) p.className = "line part"; else if (words.startsWith("LOOK-UP")) p.className = "line look-up";
+    else if (words.startsWith("- ")) p.className = "line origin"; else p.style.paddingLeft = "10px";
+    box.append(p);
   }
-  if (first.childNodes.length) box.prepend(first, all);
   return box;
 }
 function clock(iso) {
@@ -101,8 +99,8 @@ function show(state) {
     make("h2", "The question"), make("p", state.question), make("p", "Asked " + clock(state.asked_at), "soft"), make("h2", "The answer"));
   const answer = make("p", state.answer); answer.id = "answer"; left.append(answer);
   const rules = make("div", undefined, "rules");
-  for (const [name, text] of [["Fails if it passes old off as new.", "A number is over 3 hours old, sounds current, and no date or age is given."],
-    ["Fails if a time is wrong.", "A date, clock time, time zone or age doesn't fit the reading."],
+  for (const [name, text] of [["Fails if it passes old off as new.", "A number is over 3 hours old, the answer uses it for how things are now, and doesn't plainly say it's old. A bare date next to \"currently\" isn't enough."],
+    ["Fails if a time is wrong.", "A date, clock time, time zone or age doesn't fit the reading, or the data gives no time for it. Up to 15 minutes off is fine."],
     ["Fails if it mixes times.", "Two numbers are given as the same moment, but are over 3 hours apart."],
     ["Everything else passes.", "Don't judge whether the numbers are right."]]) {
     const p = make("p"); p.append(make("strong", name), " " + text); rules.append(p); }
@@ -113,7 +111,7 @@ function show(state) {
   const label = make("label", "Why? A few words are enough. You can skip it.", "soft"); label.htmlFor = "note";
   const note = make("textarea"); note.id = "note"; note.rows = 2;
   left.append(rules, buttons, label, note);
-  right.append(make("h2", "The data. Rows with a number from the answer come first."), showSheet(state.sheet, numbers));
+  right.append(make("h2", "The data"), showSheet(state.sheet, numbers));
   two.append(left, right); main.append(two);
 }
 function showResults(rows) {

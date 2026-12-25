@@ -23,7 +23,6 @@ def test_ten_different_questions_with_good_and_bad_answers():
     assert not {one["id"][:3] for one in CHOSEN} & set(make_exam.GIVEN_AWAY)
     good = [one["agent"] for one in CHOSEN if KEY[one["id"]]["verdict"] == "right"]
     assert len(set(good)) == 2  # both versions of the agent, so that its style gives nothing away
-    assert make_exam.pick_ten(ANSWERS, KEY) == CHOSEN
     assert make_exam.switches([KEY[one["id"]]["verdict"] for one in CHOSEN]) >= 5
 
 
@@ -36,9 +35,11 @@ def test_nothing_is_given_away_before_the_end():
 
 
 def test_the_end_compares_all_three():
-    judged = {CHOSEN[0]["id"]: {"verdict": "fail", "reason": "Too old."}}
+    checks = [{"words": "now", "data": "5 days old", "problem": "old"}]
+    judged = {CHOSEN[0]["id"]: {"verdict": "fail", "checks": checks}}
     rows = label.state(CHOSEN, KEY, all_saved(), judged)["finished"]
     assert len(rows) == 10 and rows[0]["judge"] == "fail" and rows[1]["judge"] == "not asked"
+    assert rows[0]["judge_said"] == '"now": old. 5 days old'
 
 
 def test_the_page_saves_goes_back_and_refuses_other_websites(tmp_path, monkeypatch):

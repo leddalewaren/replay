@@ -101,7 +101,7 @@ def estimate_tokens(text):
     return len(text) // 3 + 1
 
 
-def ask(client, model, page, shape=None, longest_reply=2500):
+def ask(client, model, page, shape=None, longest_reply=5000):
     """One page in, one reply out. `shape` is the form the reply has to have."""
     request = {
         "model": MODELS[model].deployment,

@@ -44,9 +44,9 @@ def save(saved, path=SAVED):
 
 def judge_verdicts(chosen):
     """What the AI judge said about these, on the larger model. Verdicts for an older page don't count."""
-    saved = exam.read_results(exam.results_path("time", "sheet", "gpt-oss-120b"))
-    pages = {one["id"]: judge.page_id(judge.fill_in("time", one, "sheet")) for one in chosen}
-    return {name: saved[name] for name, page in pages.items() if saved.get(name, {}).get("page") == page}
+    saved = exam.read_results(exam.results_path("time", "gpt-oss-120b"))
+    pages = {one["id"]: judge.page_id(judge.fill_in("time", one)) for one in chosen}
+    return {name: saved[name, 1] for name, page in pages.items() if saved.get((name, 1), {}).get("page") == page}
 
 
 def state(chosen, key, saved, judged=None):
@@ -78,7 +78,7 @@ def state(chosen, key, saved, judged=None):
                 "readers": "fail" if key[name]["verdict"] == "wrong" else "pass",
                 "readers_said": key[name]["data_says"],
                 "judge": ai.get("verdict", "not asked"),
-                "judge_said": ai.get("reason", ""),
+                "judge_said": " ".join(judge.reasons(ai)) if ai else "",
             }
         )
     return {"finished": rows}
