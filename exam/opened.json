@@ -1,0 +1,15 @@
+{
+ "opened": "2026-12-25 06:38",
+ "commit": "8aaa8802e68db5e3a60f9fe76f8f7e5a5626d377",
+ "version": "b770188288855504",
+ "finished": "2026-12-25 07:22",
+ "replies": {
+  "claims-d75599-claude-haiku.jsonl": "5e92247c7388f920",
+  "claims-d75599-gpt-oss-120b.jsonl": "cd2407b03da34f44",
+  "everything-05f873-claude-haiku.jsonl": "36e36df3825d8d09",
+  "numbers-ed562a-claude-haiku.jsonl": "1635e64b212eb038",
+  "numbers-ed562a-gpt-oss-120b.jsonl": "1381267a597c8910",
+  "time-b66642-claude-haiku.jsonl": "645cd057980bea42",
+  "time-b66642-gpt-oss-120b.jsonl": "8ba9b2ec24928c36"
+ }
+}
