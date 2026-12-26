@@ -1,0 +1,37 @@
+sealed_question,practice_questions,how_close,why
+n01,,nothing in common,Historical regional peak and local peak hour
+n02,q26 q15,related,Same latest PJM and NY demand inputs but sum and share are new
+n03,q02,related,Compare recent loads over a window but prior day replaces forecast
+n04,q03 q04,close,Same national peak next 36 hours plus trough and swing
+n05,q19,close,Point on national demand curve for tomorrow with different time
+n06,q05,related,Regional hub prices with added spread and timestamp
+n07,q05 q06 q29,close,Includes same CAISO hubs and other current prices plus ranking
+n10,,nothing in common,Forecast temperature ranges rather than current readings
+n11,q10 q09,related,Order the same cities by wind in place of temperature
+n12,q12,close,Current renewable ranking for subset with age check
+n13,q14,close,Queue filter by fuel region and capacity plus stage
+n14,q13 q20,close,Largest queued projects by fuel across regions plus difference
+n15,q03 q01,close,Same US forecast peak and latest ISO loads plus comparison
+n16,q29 q09,close,Same ERCOT hub prices plus weather and forecast
+n17,q31 q17,close,Same LA sunlight and CAISO solar plus local times
+n18,q13,close,Same largest queued solar query elsewhere plus peak ratio
+n19,q20 q17,close,Same SPP wind plus regional prices and gas and age
+n20,q16,close,Current regional source and demand plus share and aligned hours
+n21,q15 q18,related,Load and local weather with new two region and forecast comparison
+n22,q12 q20,close,Renewable ranking and largest queued wind in subset
+n23,q11 q07,related,Fuel share from one snapshot versus a remembered norm
+n24,q26 q23,close,Approximate regional demand in GW in two regions
+n25,q27 q07,close,Approximate single fuel level with different region or fuel
+n27,q25 q12,close,Typical renewable share plus comparison across familiar regions
+n28,,nothing in common,Existence of nuclear projects nationwide
+n29,,nothing in common,Individual plant output instead of regional generation
+n30,,nothing in common,Future clearing price rather than present prices
+n31,q06 q30,related,Past NYISO prices need unavailable history
+n32,q32,close,Current cash gas hub price at a different hub
+n33,,nothing in common,Intertie flow and maintenance
+n34,q34,related,Personal retail rate instead of personal bill
+n35,q11 q35,related,Vague current contribution of renewables
+n37,q13 q35,related,Vague queue size and projects
+n38,q38,related,General concept explanation
+n39,q38,related,Wholesale price explanation
+n40,q38,related,General concept explanation
