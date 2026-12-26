@@ -1,6 +1,6 @@
 """Judge ten answers by hand, by the same rules as the time judge.
 
-    uv run python label.py        or double-click "Judge ten answers.command"
+    uv run python label.py
 
 What the two AI readers and the AI judge said stays hidden until all ten are done.
 """
@@ -72,7 +72,7 @@ def comparison(chosen, key, saved, judged):
                 ],
             }
         )
-    lines = ["Where you differ, either side can be right. Tell Claude which ones you'd argue about."]
+    lines = ["Where you differ, either side can be right."]
     if judged:
         lines.insert(0, f"You agreed with our AI judge on {same_as_judge} of {len(judged)}.")
     title = f"You agreed with the two AI readers on {same} of {len(chosen)}."

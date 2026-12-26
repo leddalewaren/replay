@@ -28,14 +28,14 @@ EXAM = Path(__file__).with_name("exam")
 KEY_COLUMNS = ("id", "verdict", "about", "said", "data_says")
 
 # Not in those ten: the first run, because its mistakes are written up in the other project, and the questions
-# used as examples in the walkthrough or talked about while this was built.
+# used as examples or talked about while this was built.
 NOT_THE_FIRST_RUN = "-175316"
 GIVEN_AWAY = ("q01", "q02", "q06", "q16", "q17", "q21", "q32", "q35", "q37")
 LONGEST_SHEET = 17_500  # characters. The page shows the rows that matter first, so each takes about a minute
 
 
-def questions_kyle_will_discuss():
-    """Kyle checks ten answers by hand and talks about them. Those questions can't stay in a sealed exam."""
+def questions_checked_by_hand():
+    """The other project sets ten answers aside for a check by hand. Their questions can't stay in a sealed exam."""
     ten = (SOURCE / "Check ten answers.md").read_text(encoding="utf-8").lower()
     lines = (SOURCE / "new_questions.jsonl").read_text(encoding="utf-8").splitlines()
     new = [json.loads(line) for line in lines if line.strip()]
@@ -70,7 +70,7 @@ def read_attempts(path):
 def build():
     with open(SOURCE / "runs" / "checked_answers.csv", encoding="utf-8", newline="") as file:
         checked = [row for row in csv.DictReader(file) if row["verdict"] != "debatable"]
-    left_out = questions_kyle_will_discuss()
+    left_out = questions_checked_by_hand()
     runs = {run: read_attempts(SOURCE / "runs" / f"{run}.jsonl") for run in {row["run"] for row in checked}}
 
     parts = {"practice": ([], []), "final": ([], [])}

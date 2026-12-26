@@ -7,7 +7,7 @@
 <style>
   :root { color-scheme: light dark; --ink: light-dark(#16181d, #e9eaee); --soft: light-dark(#5b616e, #a2a8b4);
     --line: light-dark(#d5d8de, #3a3f49); --page: light-dark(#ffffff, #15171b); --mark: light-dark(#fff1a8, #5a4b00);
-    --go: light-dark(#0b57d0, #a8c7fa); --bad: light-dark(#b3261e, #ffb4ab); --good: light-dark(#146c2e, #8fd6a0); }
+    --flag: light-dark(#f2bd00, #ffd02e); --go: light-dark(#0b57d0, #a8c7fa); --bad: light-dark(#b3261e, #ffb4ab); --good: light-dark(#146c2e, #8fd6a0); }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
   main { max-width: 1240px; margin: 0 auto; padding: 24px; }
@@ -17,8 +17,8 @@
   p { margin: 0 0 8px; } .soft { color: var(--soft); font-size: 14px; }
   #answer { font-size: 18px; white-space: pre-wrap; }
   #answer mark, tr.hit td { background: var(--mark); color: inherit; }
-  .rules { border-left: 3px solid var(--line); padding-left: 12px; font-size: 14px; margin: 16px 0; }
-  .rules p { margin: 0 0 4px; } .flags { border-left: 3px solid var(--bad); padding-left: 12px; margin: 16px 0; font-size: 15px; }
+  .rules { font-size: 14px; margin: 16px 0; } .rules p { margin: 0 0 4px; } .flags p { position: relative; padding-left: 24px; }
+  .flags p::before { content: ""; position: absolute; left: 1px; top: 6px; width: 13px; height: 13px; background: var(--flag); transform: rotate(-8deg); }
   button { font: inherit; font-weight: 600; padding: 10px 18px; border: 1px solid var(--line); border-radius: 6px;
     background: transparent; color: var(--ink); cursor: pointer; }
   button:hover, button:focus-visible { border-color: var(--go); outline: 2px solid var(--go); outline-offset: 1px; }
@@ -28,7 +28,7 @@
   .data { max-height: calc(100vh - 110px); overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
   table { border-collapse: collapse; font-size: 13px; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 2px 12px 2px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--soft); font-weight: 600; } .line { font-size: 13px; }
+  th { color: var(--soft); font-weight: 600; } .line { font-size: 13px; } .short { white-space: nowrap; }
   .line.part { font-weight: 600; color: var(--soft); margin: 14px 0 4px; } .line.part:first-child { margin-top: 0; }
   .line.origin { background: var(--mark); padding: 5px 8px; margin-bottom: 5px; border-radius: 3px; } .line.look-up { font-weight: 600; margin-top: 8px; }
   .fail { color: var(--bad); font-weight: 600; } .pass { color: var(--good); font-weight: 600; }
@@ -61,9 +61,9 @@ function showSheet(text, numbers) {
   for (const line of text.split("\n")) {
     const words = line.trim();
     if (words.includes(" | ")) {
-      const cells = line.replace(/^ {2}/, "").split(" | "), row = make("tr");
-      if (!table) { table = make("table"); box.append(table); cells.forEach(c => row.append(make("th", c))); }
-      else { cells.forEach(c => row.append(make("td", c))); if (cells.some(c => matches(c, numbers))) row.className = "hit"; }
+      const cells = line.replace(/^ {2}/, "").split(" | "), row = make("tr"), fit = c => c.length < 30 ? "short" : "";
+      if (!table) { table = make("table"); box.append(table); cells.forEach(c => row.append(make("th", c, fit(c)))); }
+      else { cells.forEach(c => row.append(make("td", c, fit(c)))); if (cells.some(c => matches(c, numbers))) row.className = "hit"; }
       table.append(row); continue;
     }
     table = null;
@@ -83,7 +83,7 @@ async function send(path, body) {
   if (busy) return; busy = true;
   try { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(r.status); show(await r.json()); }
-  catch { alertLine("That wasn't saved. Is the small black window still open? Double-click the file again if not."); }
+  catch { alertLine("That wasn't saved. Is the program still running? Start it again if not."); }
   finally { busy = false; }
 }
 function alertLine(text) { const old = document.getElementById("alert"); if (old) old.remove();
@@ -133,7 +133,7 @@ document.addEventListener("keydown", e => {
   if (!now || now.finished || e.metaKey || e.ctrlKey || e.altKey || e.target.id === "note") return;
   const choice = now.choices.find(c => c.key === e.key.toLowerCase()); if (choice) { e.preventDefault(); decide(choice.verdict); }
 });
-fetch("/state").then(r => r.json()).then(show).catch(() => alertLine("The page can't reach the program. Double-click the file again."));
+fetch("/state").then(r => r.json()).then(show).catch(() => alertLine("The page can't reach the program. Start it again."));
 </script>
 </body>
 </html>

@@ -4,8 +4,6 @@
     uv run python booth.py --sealed 031537              the sealed exam's answers from one run, already judged
     uv run python booth.py                              open it again for the last run
 
-or double-click "Open the booth.command".
-
 As in football, the call on the field is the agent's answer. The judge only throws a flag. The person sees its
 objections next to the data, and decides whether the call stands or gets overturned.
 
@@ -94,7 +92,7 @@ def rulings(batch, saved):
         "title": f"You overturned {overturned} of {len(rows)} flagged answers.",
         "lines": [
             f"The judge read {batch['answers']} answers, and you read {len(rows)}.",
-            "A flag you didn't overturn was a false alarm. Tell Claude about those: they show which rule to change.",
+            "If the call stands, the flag was a false alarm. Those show which rule to change.",
         ],
         "columns": ["Your ruling", "What the judge objected to"],
         "rows": rows,

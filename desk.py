@@ -124,7 +124,7 @@ def open_page(desk):
     try:
         running = server(desk)
     except OSError:
-        print(f"A page like this is already open at {address}. Close its small window first.")
+        print(f"A page like this is already open at {address}. Close its window first.")
         webbrowser.open(address)
         return
     print(f"Open at {address}. Your verdicts are saved as you go. Close this window when you're done.")
